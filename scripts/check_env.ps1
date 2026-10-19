@@ -7,6 +7,10 @@ param(
     [string]$UlbCsv      = ".\data\creditcard.csv"
 )
 
+$env:PYTHONUTF8 = "1"
+$env:PYTHONIOENCODING = "utf-8"
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+
 $missing = @()
 
 function Show-Result($name, $ok, $detail) {

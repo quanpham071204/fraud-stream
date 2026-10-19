@@ -1,6 +1,7 @@
 @echo off
-chcp 65001 >nul
 cd /d "%~dp0.."
+set PYTHONUTF8=1
+set PYTHONIOENCODING=utf-8
 echo === Tao moi truong Python cho fraud-stream ===
 
 where python >nul 2>nul || (echo [LOI] Chua cai Python 3.11/3.12 & pause & exit /b 1)
