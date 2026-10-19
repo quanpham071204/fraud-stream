@@ -1,0 +1,35 @@
+# Môi trường
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.ipynb_checkpoints/
+.pytest_cache/
+
+# Dữ liệu và kết quả (không đưa lên git)
+data/*
+!data/.gitkeep
+mlruns/
+results/
+*.pkl
+*.parquet
+*.csv
+
+# Repo ngoài (clone riêng)
+external/*
+!external/.gitkeep
+
+# LaTeX build
+report/*.aux
+report/*.log
+report/*.out
+report/*.toc
+report/*.synctex.gz
+report/*.pdf
+
+# Hệ điều hành / IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

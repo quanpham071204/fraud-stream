@@ -1,0 +1,20 @@
+# Đợt 1: nghiên cứu
+river
+scikit-learn
+xgboost
+lightgbm
+imbalanced-learn
+pandas
+numpy
+matplotlib
+seaborn
+jupyter
+mlflow
+pytest
+
+# Đợt 2: hệ thống (cài khi làm pipeline, tuần 9-10)
+# confluent-kafka
+# redis
+# streamlit
+# fastapi
+# uvicorn

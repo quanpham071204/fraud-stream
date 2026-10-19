@@ -1,0 +1,15 @@
+[project]
+name = "fraudstream"
+version = "0.1.0"
+description = "Online learning on transaction streams for real-time credit card fraud detection"
+requires-python = ">=3.10"
+
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
