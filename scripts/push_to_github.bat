@@ -21,10 +21,7 @@ git add .
 git commit -m "Init repo structure and prequential evaluation module"
 
 git remote get-url origin >nul 2>nul
-if errorlevel 1 (
-  set /p REPO_URL=Dan link repo GitHub (vd https://github.com/ten/fraud-stream.git):
-  call git remote add origin %%REPO_URL%%
-)
+if errorlevel 1 git remote add origin https://github.com/quanpham071204/fraud-stream.git
 
 git push -u origin main
 echo.
