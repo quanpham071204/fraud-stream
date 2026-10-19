@@ -1,0 +1,36 @@
+\chapter{Background}
+
+\section{Online learning}
+In online learning the model receives samples $(x_t, y_t)$ in time order: it first predicts $\hat{y}_t = f_t(x_t)$ and then, once the label $y_t$ is available, updates to $f_{t+1}$. The model does not need to store the whole dataset and adapts gradually to change.
+% TODO: Hoeffding Tree, Adaptive Random Forest, online logistic regression (River).
+
+\section{Prequential evaluation}
+Prequential (test-then-train) evaluation uses each sample to test the model first and only then to train it. This matches operating conditions: the model never sees a transaction's label before scoring that transaction.
+
+\section{Concept drift}
+Concept drift occurs when the joint distribution $P_t(x, y)$ changes over time~\cite{gama2014survey}. Two kinds are usually distinguished:
+\begin{itemize}
+  \item \textbf{Real drift}: $P(y \mid x)$ changes, for example when fraudsters change their methods.
+  \item \textbf{Virtual drift}: only $P(x)$ changes, for example when customers spend more during holidays.
+\end{itemize}
+By speed, drift can be sudden, gradual, incremental or recurring.
+% TODO: drift detectors: ADWIN, DDM, Page-Hinkley.
+
+\section{Class imbalance}
+% TODO: undersampling, oversampling (SMOTE), cost-sensitive learning, probability calibration.
+
+\section{Delayed labels}
+In practice only a small share of transactions is investigated and labelled quickly (feedback on alerts); most of the rest are only considered genuine after a period with no complaint~\cite{dalpozzolo2018realistic}.
+% TODO: feedback model and delayed model.
+
+\section{Evaluation metrics}
+Because the data is highly imbalanced, accuracy says little about quality. The project uses:
+\begin{itemize}
+  \item \textbf{PR-AUC} (average precision): the area under the precision--recall curve.
+  \item \textbf{Precision@k}: the share of frauds among the $k$ highest-scored transactions each day, matching the number of alerts investigators can handle.
+  \item \textbf{Card Precision@k}: the share of compromised cards among the $k$ riskiest cards each day; cards already detected are excluded on later days~\cite{leborgne2022fraud}.
+  \item \textbf{Latency and throughput}: the time to score one transaction and the number of transactions processed per second.
+\end{itemize}
+\begin{equation}
+  \text{Card Precision@}k(d) = \frac{\left|\{c \in \text{Top}_k(d) : c \text{ is compromised on day } d\}\right|}{k}
+\end{equation}

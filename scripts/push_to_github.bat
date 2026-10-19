@@ -17,7 +17,9 @@ if "%GMAIL%"=="" (
 
 if not exist ".git" git init -b main
 git add .
-git commit -m "Init repo structure and prequential evaluation module"
+set MSG=%~1
+if "%MSG%"=="" set MSG=Update project files
+git commit -m "%MSG%"
 
 git remote get-url origin >nul 2>nul
 if errorlevel 1 git remote add origin https://github.com/quanpham071204/fraud-stream.git

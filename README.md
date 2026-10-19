@@ -1,48 +1,58 @@
 # fraud-stream
 
-Đồ án đa ngành, nhóm 8: học máy trực tuyến trên dữ liệu dòng cho phát hiện gian lận thẻ tín dụng thời gian thực.
+Multidisciplinary Project, Group 8 (HCMUT): online machine learning on data streams for real-time credit card fraud detection.
 
-Thành viên: Phạm Anh Quân, Tôn Vĩnh.
+Members: Phạm Anh Quân, Tôn Vĩnh.
 
-## Cấu trúc
+## Layout
 
 ```
-src/fraudstream/   code chính (import được: from fraudstream import ...)
-  evaluation.py    vòng prequential + metric (PR-AUC, Precision@k, Card Precision@k, latency)
-notebooks/         EDA, thí nghiệm
-tests/             test (pytest)
-scripts/           check_env.ps1 và script tiện ích
-report/            báo cáo (bản chính trên Overleaf)
-data/              dữ liệu sinh ra (không đưa lên git)
-external/          repo ngoài, ví dụ fraud-detection-handbook (không đưa lên git)
+src/fraudstream/
+  handbook_sim.py  transaction simulator adapted from the Fraud Detection Handbook (GPL-3.0)
+  generator.py     fraud injection with controlled concept drift + delayed labels
+  evaluation.py    prequential loop + metrics (PR-AUC, Precision@k, Card Precision@k, latency)
+notebooks/         EDA and experiments
+tests/             pytest
+scripts/           setup_env.bat, push_to_github.bat, check_env.ps1
+report/            LaTeX report (main copy on Overleaf, compile with XeLaTeX)
+data/              generated data (not committed)
+external/          external repos, e.g. fraud-detection-handbook (not committed)
 ```
 
-## Cài đặt (Windows)
+## Setup (Windows)
+
+Double-click `scripts\setup_env.bat`, or:
 
 ```powershell
 python -m venv .venv
 .venv\Scripts\activate
 pip install -r requirements.txt
 pip install -e .
-git clone https://github.com/Fraud-Detection-Handbook/fraud-detection-handbook external/fraud-detection-handbook
-powershell -ExecutionPolicy Bypass -File .\scripts\check_env.ps1
 pytest
 ```
 
-## Quy ước
-
-- Dữ liệu dùng đúng tên cột của generator handbook: `TRANSACTION_ID`, `TX_DATETIME`, `CUSTOMER_ID`, `TERMINAL_ID`, `TX_AMOUNT`, `TX_FRAUD`.
-- Mô hình theo API của River: `predict_proba_one(x)` và `learn_one(x, y)`.
-- Mỗi người làm trên branch riêng (`vinh/...`, `quan/...`), merge vào `main` qua pull request.
-- Không commit dữ liệu, `.venv` hay kết quả chạy.
-
-## Sử dụng module đánh giá
+## Quick start
 
 ```python
 from river import linear_model, preprocessing
+from fraudstream.generator import generate_stream, DRIFT_PRESETS
 from fraudstream.evaluation import prequential, summarize
 
+df = generate_stream(events=DRIFT_PRESETS["fraud_adapts"])   # ~1.75M transactions, ~40 s
 model = preprocessing.StandardScaler() | linear_model.LogisticRegression()
-records = prequential(df, model, features=["TX_AMOUNT"], label_delay_days=7)
-print(summarize(records, k=100))
+records = prequential(df, model, features=["TX_AMOUNT"])     # uses LABEL_AVAILABLE_AT
+print(summarize(records, k=100, burn_in_days=7))
 ```
+
+Drift presets: `none`, `fraud_adapts` (day 90), `holiday` (days 100-129), `new_attack` (day 110).
+
+## Conventions
+
+- Column names follow the handbook: `TRANSACTION_ID`, `TX_DATETIME`, `CUSTOMER_ID`, `TERMINAL_ID`, `TX_AMOUNT`, `TX_TIME_DAYS`, `TX_FRAUD`, plus `TX_FRAUD_SCENARIO` and `LABEL_AVAILABLE_AT`.
+- Models follow the River API: `predict_proba_one(x)` and `learn_one(x, y)`.
+- Work on your own branch (`vinh/...`, `quan/...`) and merge into `main` through a pull request.
+- Do not commit data, `.venv` or run outputs.
+
+## License
+
+`handbook_sim.py` is adapted from the [Fraud Detection Handbook](https://github.com/Fraud-Detection-Handbook/fraud-detection-handbook), licensed under GPL-3.0.

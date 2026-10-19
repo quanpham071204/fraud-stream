@@ -1,0 +1,61 @@
+% Multidisciplinary Project report - Group 8
+% Compile with XeLaTeX (Overleaf: Menu > Compiler > XeLaTeX)
+
+\documentclass[a4paper,12pt,oneside]{report}
+
+\usepackage{fontspec}
+\usepackage[english]{babel}
+\IfFontExistsTF{TeX Gyre Termes}{\setmainfont{TeX Gyre Termes}}{}
+
+\usepackage[left=3cm,right=2cm,top=2.5cm,bottom=2.5cm]{geometry}
+\usepackage{setspace}
+\onehalfspacing
+\usepackage{graphicx}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{caption}
+\usepackage{enumitem}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning}
+\usepackage{fancyhdr}
+\usepackage[hidelinks]{hyperref}
+
+\graphicspath{{images/}}
+
+% ---- Project information (edit here) ----
+\newcommand{\projecttitle}{Online Machine Learning on Data Streams for Real-Time Credit Card Fraud Detection}
+\newcommand{\supervisor}{Dr./MSc. ...}       % TODO: supervisor name
+\newcommand{\studentone}{Phạm Anh Quân}
+\newcommand{\idone}{2353011}
+\newcommand{\studenttwo}{Tôn Vĩnh}
+\newcommand{\idtwo}{.......}                 % TODO: Vinh's student ID
+
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small Ho Chi Minh City University of Technology}
+\fancyhead[R]{\small Multidisciplinary Project, Group 8}
+\fancyfoot[C]{\thepage}
+
+\begin{document}
+
+\input{chapters/cover}
+
+\pagenumbering{roman}
+\tableofcontents
+\listoffigures
+\listoftables
+\clearpage
+\pagenumbering{arabic}
+
+\input{chapters/ch1_introduction}
+\input{chapters/ch2_background}
+\input{chapters/ch3_related_work}
+\input{chapters/ch4_system_design}
+\input{chapters/ch5_experiments}
+\input{chapters/ch6_discussion}
+\input{chapters/ch7_conclusion}
+
+\bibliographystyle{ieeetr}
+\bibliography{references}
+
+\end{document}

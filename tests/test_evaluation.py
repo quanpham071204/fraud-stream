@@ -41,6 +41,13 @@ def test_learns_useful_signal():
     assert out["roc_auc"] > 0.9
 
 
+def test_throughput_counts_learning_time():
+    rec = prequential(make_stream(n_days=5), model(), ["TX_AMOUNT"])
+    out = summarize(rec, k=10)
+    scoring_only = len(rec) / (rec["latency_ms"].sum() / 1000.0)
+    assert out["throughput_tx_per_s"] < scoring_only
+
+
 def test_label_delay_hurts_early_days():
     df = make_stream(n_days=10)
     no_delay = summarize(prequential(df, model(), ["TX_AMOUNT"]), k=10)
@@ -54,6 +61,30 @@ def test_score_before_learn():
     rec = prequential(df, model(), ["TX_AMOUNT"])
     assert len(rec) == len(df)
     assert rec["score"].iloc[0] == pytest.approx(0.5)
+
+
+def test_uses_label_available_column():
+    """A label that only arrives at the end must not be learned earlier."""
+    df = make_stream(n_days=10)
+    df["LABEL_AVAILABLE_AT"] = df["TX_DATETIME"].max() + pd.Timedelta(days=1)
+    rec = prequential(df, model(), ["TX_AMOUNT"])
+    assert rec["score"].nunique() == 1  # never learned, so every score is the prior
+
+
+def test_card_precision_removes_detected_cards():
+    d1, d2 = pd.Timestamp("2026-04-01 10:00"), pd.Timestamp("2026-04-02 10:00")
+    rec = pd.DataFrame(
+        {
+            "TX_DATETIME": [d1, d1, d2, d2],
+            "CUSTOMER_ID": [1, 2, 1, 2],
+            "TX_FRAUD": [1, 0, 1, 0],
+            "score": [0.9, 0.1, 0.9, 0.1],
+        }
+    )
+    kept = card_precision_at_k(rec, k=1, remove_detected=False)
+    removed = card_precision_at_k(rec, k=1, remove_detected=True)
+    assert list(kept) == [1.0, 1.0]
+    assert list(removed) == [1.0, 0.0]  # card 1 already blocked on day 2
 
 
 def test_card_precision_counts_cards_once():

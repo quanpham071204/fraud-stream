@@ -1,0 +1,38 @@
+\chapter{Introduction}
+
+\section{Background}
+Card payments keep growing, and so do fraud losses for issuing banks, merchants and cardholders. A fraud detection system (FDS) has to score every transaction almost as soon as it happens and pass the most suspicious ones to human investigators.
+
+Models trained once on historical data (batch learning) struggle in this setting because transactions arrive as a continuous stream that keeps changing: customers' spending habits shift with the seasons, and fraudsters keep changing tactics to avoid detection.
+
+\section{Problem statement}
+Given a stream of transactions arriving over time, each with a card, a terminal, an amount and a timestamp, the system must:
+\begin{itemize}
+  \item assign every transaction a fraud probability as soon as it arrives;
+  \item keep updating the model as true labels are confirmed;
+  \item stay effective when the data distribution changes.
+\end{itemize}
+
+The problem has four main difficulties:
+\begin{enumerate}
+  \item \textbf{Class imbalance}: fraudulent transactions are usually well under 1\% of all transactions.
+  \item \textbf{Concept drift}: the data distribution, and the link between features and labels, change over time.
+  \item \textbf{Delayed labels}: true labels only arrive after an investigation or a cardholder complaint, often days later.
+  \item \textbf{Real-time constraint}: each transaction must be scored within a very short time.
+\end{enumerate}
+
+\section{Objectives}
+This project builds and evaluates a credit card fraud detection system based on online learning over a transaction stream. Specifically, it:
+\begin{itemize}
+  \item simulates a transaction stream with controlled concept drift and label delay;
+  \item compares batch models with online learning models;
+  \item evaluates techniques for class imbalance, drift detection and delayed labels;
+  \item builds a small real-time pipeline to demonstrate the system and measure processing latency.
+\end{itemize}
+
+\section{Scope}
+% TODO: update once the supervisor confirms the real-time system requirement.
+The project uses simulated data from the Fraud Detection Handbook generator~\cite{leborgne2022fraud}, extended with drift and label delay, and the anonymised real-world ULB dataset for comparison.
+
+\section{Report structure}
+Chapter~2 covers the background. Chapter~3 reviews related work. Chapter~4 describes the system design. Chapter~5 presents the experiments and results. Chapter~6 discusses limitations and applications. Chapter~7 concludes and outlines future work.

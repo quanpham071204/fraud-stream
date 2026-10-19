@@ -33,3 +33,5 @@ report/*.pdf
 Thumbs.db
 .vscode/
 .idea/
+
+scripts/commit_msg.txt

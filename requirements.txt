@@ -11,6 +11,7 @@ seaborn
 jupyter
 mlflow
 pytest
+pyarrow
 
 # Đợt 2: hệ thống (cài khi làm pipeline, tuần 9-10)
 # confluent-kafka

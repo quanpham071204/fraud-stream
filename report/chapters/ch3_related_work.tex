@@ -1,0 +1,20 @@
+\chapter{Related work}
+
+\section{Surveys of credit card fraud detection}
+Lucas and Jurgovsky~\cite{lucas2020survey} survey machine learning methods for credit card fraud detection, covering metric choice, imbalanced data, dataset shift, and ways to exploit the sequential nature of transactions (feature aggregation, LSTMs, hidden Markov models).
+
+\section{Realistic modelling and delayed labels}
+Dal Pozzolo et al.~\cite{dalpozzolo2015ijcnn,dalpozzolo2018realistic} describe the operating conditions of a real FDS: only a few alerts are investigated, most labels arrive late, and the data changes over time. They propose training separate models on immediate feedback and on delayed labels, then combining the two.
+% TODO: summarise the main results after reading the full papers.
+
+\section{Large-scale stream processing}
+SCARFF~\cite{carcillo2018scarff} integrates Kafka, Spark and Cassandra with a learning approach that handles imbalance, non-stationarity and feedback latency, and is evaluated on a large stream of real transactions.
+
+\section{Online learning with explicit drift detection}
+Tugaonkar~\cite{tugaonkar2026adaptive} builds a streaming fraud detection framework based on incremental online learning, explicit concept drift detection through statistical monitoring, and separate models for immediate and delayed supervision, combined with cost-sensitive learning.
+
+\section{Fraud Detection Handbook}
+Le Borgne et al.~\cite{leborgne2022fraud} provide a transaction simulator with three fraud scenarios, together with metrics and reproducible evaluation procedures. This project builds on that simulator and extends it.
+
+\section{Summary}
+% TODO: the gap this project addresses: a side-by-side comparison of online learning, drift detection and delayed-label handling on one dataset with controlled drift.
