@@ -1,31 +1,40 @@
-"""Prequential (test-then-train) evaluation for online fraud detectors.
+"""Prequential evaluation and metrics following Experimental Protocol v2.
 
-Input: a DataFrame in the Fraud Detection Handbook format
-(TX_DATETIME, CUSTOMER_ID, TX_FRAUD, plus feature columns).
+Input: a DataFrame with TX_DATETIME, TX_FRAUD and feature columns,
+optionally LABEL_AVAILABLE_AT and OBSERVED_LABEL (see fraudstream.labels).
 Model: any River-style classifier with predict_proba_one / learn_one.
 
-Label delay: a transaction's true label only reaches the model some time
-after it happened, which mimics investigators confirming fraud later.
-Either pass a fixed `label_delay_days`, or leave it as None and give the
-data a LABEL_AVAILABLE_AT column (fraudstream.generator adds one).
-With no delay this is plain prequential.
+The loop scores every transaction on arrival, then learns from its label
+once that label arrives. The model learns from OBSERVED_LABEL (which
+includes unreported frauds labelled genuine); every metric uses the true
+TX_FRAUD.
+
+Comparative metrics (protocol, Table 4), computed per chunk:
+- Pr@k and Recall@k, k = alpha * prefix fraud rate * chunk size (primary);
+- AUC-PR per window with at least 30 frauds, block-bootstrap CI;
+- precision, recall, F1 at a threshold set from the previous chunk;
+- cost: latency p50/p95/p99, total update time, throughput, peak memory.
+Accuracy and ROC-AUC are not reported.
 """
 
 from __future__ import annotations
 
 import heapq
+import math
 import time
+import tracemalloc
 from typing import Iterable
 
 import numpy as np
 import pandas as pd
-from sklearn.metrics import average_precision_score, roc_auc_score
+from sklearn.metrics import average_precision_score
 
 TIME_COL = "TX_DATETIME"
 CARD_COL = "CUSTOMER_ID"
 LABEL_COL = "TX_FRAUD"
 ID_COL = "TRANSACTION_ID"
 AVAILABLE_COL = "LABEL_AVAILABLE_AT"
+OBSERVED_COL = "OBSERVED_LABEL"
 
 
 def prequential(
@@ -33,14 +42,17 @@ def prequential(
     model,
     features: Iterable[str],
     label_delay_days: float | None = None,
+    track_memory: bool = False,
 ) -> pd.DataFrame:
     """Score each transaction before learning from it.
 
     label_delay_days: fixed delay for every label. None means: use the
     LABEL_AVAILABLE_AT column if present, otherwise no delay.
+    track_memory: record peak Python memory (tracemalloc, slows the loop).
 
-    Returns one row per transaction: id, time, card, true label,
-    predicted fraud probability and scoring latency in milliseconds.
+    Returns one row per transaction: id, time, true label, score, scoring
+    latency in ms, and how many labels (and fraud labels) the model had
+    learned from when it scored. Run totals are in records.attrs.
     """
     features = list(features)
     data = df.sort_values(TIME_COL, kind="stable").reset_index(drop=True)
@@ -49,111 +61,205 @@ def prequential(
         available = pd.to_datetime(data[AVAILABLE_COL])
     else:
         available = times + pd.Timedelta(days=label_delay_days or 0.0)
+    observed = data[OBSERVED_COL] if OBSERVED_COL in data else data[LABEL_COL]
+    ids = data[ID_COL] if ID_COL in data else pd.Series(range(len(data)))
 
-    pending: list = []  # heap of (time label becomes known, order, x, y)
-    rows = []
+    pending: list = []  # heap of (time label becomes known, order, x, observed y, true y)
+    n = len(data)
+    scores = np.empty(n)
+    latency_ms = np.empty(n)
+    labels_seen = np.empty(n, dtype=np.int64)
+    fraud_seen = np.empty(n, dtype=np.int64)
+    n_labels = n_fraud = n_noisy = 0
+    update_s = 0.0
+
+    if track_memory:
+        tracemalloc.start()
     loop_start = time.perf_counter()
 
-    for i, (t, avail, x_vals, y) in enumerate(
-        zip(times, available, data[features].itertuples(index=False, name=None), data[LABEL_COL])
+    for i, (t, avail, x_vals, y_obs, y) in enumerate(
+        zip(times, available, data[features].itertuples(index=False, name=None),
+            observed, data[LABEL_COL])
     ):
         # Learn from every label that has arrived by now.
         while pending and pending[0][0] <= t:
-            _, _, x_old, y_old = heapq.heappop(pending)
+            _, _, x_old, y_old, y_true = heapq.heappop(pending)
+            start = time.perf_counter()
             model.learn_one(x_old, y_old)
+            update_s += time.perf_counter() - start
+            n_labels += 1
+            n_fraud += y_old
+            n_noisy += int(y_old != y_true)
 
         x = dict(zip(features, x_vals))
         start = time.perf_counter()
         proba = model.predict_proba_one(x)
-        latency_ms = (time.perf_counter() - start) * 1000.0
-        score = float(proba.get(1, proba.get(True, 0.0))) if proba else 0.0
+        latency_ms[i] = (time.perf_counter() - start) * 1000.0
+        scores[i] = float(proba.get(1, proba.get(True, 0.0))) if proba else 0.0
+        labels_seen[i] = n_labels
+        fraud_seen[i] = n_fraud
+        heapq.heappush(pending, (avail, i, x, int(y_obs), int(y)))
 
-        rows.append(
-            {
-                ID_COL: data[ID_COL].iat[i] if ID_COL in data else i,
-                TIME_COL: t,
-                CARD_COL: data[CARD_COL].iat[i],
-                LABEL_COL: int(y),
-                "score": score,
-                "latency_ms": latency_ms,
-            }
-        )
-        heapq.heappush(pending, (avail, i, x, int(y)))
+    elapsed = time.perf_counter() - loop_start
+    peak_mb = None
+    if track_memory:
+        peak_mb = tracemalloc.get_traced_memory()[1] / 2**20
+        tracemalloc.stop()
 
-    records = pd.DataFrame(rows)
-    # Wall time of the whole loop (scoring + learning), for throughput.
-    records.attrs["elapsed_s"] = time.perf_counter() - loop_start
+    records = pd.DataFrame(
+        {
+            ID_COL: ids.to_numpy(),
+            TIME_COL: times.to_numpy(),
+            LABEL_COL: data[LABEL_COL].to_numpy().astype(int),
+            "score": scores,
+            "latency_ms": latency_ms,
+            "labels_seen": labels_seen,
+            "fraud_labels_seen": fraud_seen,
+        }
+    )
+    if CARD_COL in data:
+        records[CARD_COL] = data[CARD_COL].to_numpy()
+    # Parity tracking (protocol, Section 2.1) and cost totals.
+    records.attrs.update(
+        elapsed_s=elapsed,
+        update_s=update_s,
+        peak_memory_mb=peak_mb,
+        labels_learned=n_labels,
+        fraud_labels_learned=n_fraud,
+        noisy_labels_learned=n_noisy,
+    )
     return records
 
 
-def precision_at_k(records: pd.DataFrame, k: int = 100) -> pd.Series:
-    """Per day: share of fraud among the k highest-scored transactions."""
-    day = records[TIME_COL].dt.floor("D")
-    return records.groupby(day).apply(
-        lambda g: g.nlargest(k, "score")[LABEL_COL].mean(), include_groups=False
-    )
+def chunk_index(records: pd.DataFrame, chunk: pd.Timedelta,
+                origin: pd.Timestamp | None = None) -> pd.Series:
+    """Start time of the chunk each transaction falls in."""
+    t = records[TIME_COL]
+    origin = t.min() if origin is None else origin
+    n = ((t - origin) // chunk).astype(int)
+    return (origin + n * chunk).rename("chunk")
 
 
-def card_precision_at_k(records: pd.DataFrame, k: int = 100,
-                        remove_detected: bool = True) -> pd.Series:
-    """Per day: share of compromised cards among the k riskiest cards.
+def alert_budget(prefix_fraud_rate: float, chunk_size: int, alpha: float = 1.0) -> int:
+    """k = alpha * prefix fraud rate * chunk size, at least 1."""
+    return max(1, round(alpha * prefix_fraud_rate * chunk_size))
 
-    A card's risk for the day is its highest transaction score; a card is
-    compromised that day if any of its transactions is fraudulent.
-    Precision is divided by k, as in the handbook (fewer than k cards in a
-    day counts as misses).
 
-    remove_detected: as in the handbook, a compromised card caught in the
-    top k on one day is blocked and excluded from later days.
+def precision_recall_at_k(records: pd.DataFrame, chunk: pd.Timedelta,
+                          prefix_fraud_rate: float, alpha: float = 1.0) -> pd.DataFrame:
+    """Per chunk: Pr@k (share of fraud among the k highest scores) and
+    Recall@k (share of the chunk's frauds caught in the top k)."""
+    rows = {}
+    for start, g in records.groupby(chunk_index(records, chunk), sort=True):
+        k = alert_budget(prefix_fraud_rate, len(g), alpha)
+        hits = int(g.nlargest(k, "score")[LABEL_COL].sum())
+        n_fraud = int(g[LABEL_COL].sum())
+        rows[start] = {
+            "n": len(g),
+            "n_fraud": n_fraud,
+            "k": k,
+            "precision": hits / k,
+            "recall": hits / n_fraud if n_fraud else np.nan,
+            "labels_seen": int(g["labels_seen"].iat[-1]) if "labels_seen" in g else np.nan,
+        }
+    return pd.DataFrame.from_dict(rows, orient="index")
+
+
+def threshold_metrics(records: pd.DataFrame, chunk: pd.Timedelta,
+                      prefix_fraud_rate: float, alpha: float = 1.0) -> pd.DataFrame:
+    """Per chunk: precision, recall and F1 at a threshold equal to the
+    previous chunk's score quantile that matches the alert budget.
+    The first chunk has no previous chunk and is left out."""
+    rows = {}
+    prev = None
+    for start, g in records.groupby(chunk_index(records, chunk), sort=True):
+        if prev is not None:
+            k_prev = alert_budget(prefix_fraud_rate, len(prev), alpha)
+            thr = np.quantile(prev["score"], 1 - k_prev / len(prev))
+            alert = g["score"] > thr
+            y = g[LABEL_COL] == 1
+            tp = int((alert & y).sum())
+            precision = tp / alert.sum() if alert.sum() else 0.0
+            recall = tp / y.sum() if y.sum() else np.nan
+            f1 = (2 * precision * recall / (precision + recall)
+                  if recall == recall and precision + recall > 0 else 0.0)
+            rows[start] = {"threshold": thr, "alerts": int(alert.sum()),
+                           "precision": precision, "recall": recall, "f1": f1}
+        prev = g
+    return pd.DataFrame.from_dict(rows, orient="index")
+
+
+def windowed_pr_auc(records: pd.DataFrame, chunk: pd.Timedelta,
+                    min_frauds: int = 30) -> pd.DataFrame:
+    """AUC-PR per window. Consecutive chunks are merged until a window has
+    at least `min_frauds` frauds; a short tail is dropped."""
+    rows = []
+    buf: list[pd.DataFrame] = []
+    for start, g in records.groupby(chunk_index(records, chunk), sort=True):
+        buf.append(g)
+        w = pd.concat(buf)
+        n_fraud = int(w[LABEL_COL].sum())
+        if n_fraud >= min_frauds:
+            rows.append({"start": buf[0][TIME_COL].min(), "end": w[TIME_COL].max(),
+                         "n": len(w), "n_fraud": n_fraud,
+                         "pr_auc": average_precision_score(w[LABEL_COL], w["score"])})
+            buf = []
+    return pd.DataFrame(rows)
+
+
+def block_bootstrap_ci(values, block_len: int | None = None, n_boot: int = 2000,
+                       level: float = 0.95, seed: int = 0) -> tuple[float, float, float]:
+    """Mean and moving-block bootstrap CI of a series of per-chunk values.
+
+    Blocks of consecutive chunks keep their time dependence. For a paired
+    comparison pass the per-chunk differences (online - batch).
+    block_len defaults to round(n ** (1/3)).
     """
-    day = records[TIME_COL].dt.floor("D").rename("day")
-    per_card = (
-        records.assign(day=day)
-        .groupby(["day", CARD_COL])
-        .agg(score=("score", "max"), fraud=(LABEL_COL, "max"))
-        .reset_index()
-    )
-    detected: set = set()
-    out = {}
-    for d, g in per_card.groupby("day", sort=True):
-        if remove_detected and detected:
-            g = g[~g[CARD_COL].isin(detected)]
-        top = g.nlargest(k, "score")
-        hits = top[top["fraud"] == 1]
-        out[d] = len(hits) / k
-        if remove_detected:
-            detected.update(hits[CARD_COL])
-    return pd.Series(out, name=f"card_precision@{k}")
+    x = np.asarray(pd.Series(values).dropna(), dtype=float)
+    n = len(x)
+    if n == 0:
+        return (np.nan, np.nan, np.nan)
+    b = block_len or max(1, round(n ** (1 / 3)))
+    rng = np.random.default_rng(seed)
+    n_blocks = math.ceil(n / b)
+    starts = rng.integers(0, n - b + 1, size=(n_boot, n_blocks))
+    idx = (starts[:, :, None] + np.arange(b)).reshape(n_boot, -1)[:, :n]
+    means = x[idx].mean(axis=1)
+    tail = (1 - level) / 2
+    return (float(x.mean()), float(np.quantile(means, tail)), float(np.quantile(means, 1 - tail)))
 
 
-def summarize(records: pd.DataFrame, k: int = 100, burn_in_days: int = 0) -> dict:
-    """Headline numbers for one run.
-
-    burn_in_days drops the first days, when the model has seen few labels.
-    """
-    n_all = len(records)
-    elapsed_all = records.attrs.get("elapsed_s")
-    if burn_in_days:
-        start = records[TIME_COL].min().floor("D") + pd.Timedelta(days=burn_in_days)
-        records = records[records[TIME_COL] >= start]
-
-    y, s = records[LABEL_COL], records["score"]
-    has_both = y.nunique() == 2
+def cost_summary(records: pd.DataFrame) -> dict:
+    """Latency percentiles, total update time, throughput and peak memory."""
     lat = records["latency_ms"].to_numpy()
-    # Throughput over the full run (scoring + learning); falls back to scoring time only.
-    if elapsed_all:
-        throughput = n_all / elapsed_all
-    else:
-        throughput = len(records) / (lat.sum() / 1000.0) if lat.sum() else float("inf")
-
+    elapsed = records.attrs.get("elapsed_s")
     return {
-        "n_transactions": int(len(records)),
-        "fraud_rate": float(y.mean()),
-        "pr_auc": float(average_precision_score(y, s)) if has_both else float("nan"),
-        "roc_auc": float(roc_auc_score(y, s)) if has_both else float("nan"),
-        f"precision@{k}": float(precision_at_k(records, k).mean()),
-        f"card_precision@{k}": float(card_precision_at_k(records, k).mean()),
         "latency_p50_ms": float(np.percentile(lat, 50)),
         "latency_p95_ms": float(np.percentile(lat, 95)),
-        "throughput_tx_per_s": float(throughput),
+        "latency_p99_ms": float(np.percentile(lat, 99)),
+        "update_time_s": records.attrs.get("update_s"),
+        # Over the whole loop (scoring + learning).
+        "throughput_tx_per_s": len(records) / elapsed if elapsed else float("nan"),
+        "peak_memory_mb": records.attrs.get("peak_memory_mb"),
     }
+
+
+def summarize(records: pd.DataFrame, chunk: pd.Timedelta, prefix_fraud_rate: float,
+              alpha: float = 1.0, min_frauds: int = 30) -> dict:
+    """Headline numbers for one run. Pass only the segment to report
+    (e.g. the suffix) and the fraud rate measured on the prefix."""
+    prk = precision_recall_at_k(records, chunk, prefix_fraud_rate, alpha)
+    thr = threshold_metrics(records, chunk, prefix_fraud_rate, alpha)
+    auc = windowed_pr_auc(records, chunk, min_frauds)
+    out = {"n_transactions": len(records), "fraud_rate": float(records[LABEL_COL].mean()),
+           "n_chunks": len(prk)}
+    for name, series in [("precision@k", prk["precision"]), ("recall@k", prk["recall"]),
+                         ("pr_auc", auc["pr_auc"] if len(auc) else [])]:
+        mean, lo, hi = block_bootstrap_ci(series)
+        out[name], out[f"{name}_ci_low"], out[f"{name}_ci_high"] = mean, lo, hi
+    for name in ["precision", "recall", "f1"]:
+        out[f"threshold_{name}"] = float(thr[name].mean()) if len(thr) else float("nan")
+    out.update(cost_summary(records))
+    out.update({k: records.attrs.get(k) for k in
+                ["labels_learned", "fraud_labels_learned", "noisy_labels_learned"]})
+    return out
