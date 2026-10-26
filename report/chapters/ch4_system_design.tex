@@ -1,54 +1,31 @@
-\chapter{System design}
+\chapter{Experimental framework}
 
-\section{Overall architecture}
-The system has five components (Figure~\ref{fig:arch}). During the research phase they run inside one Python program; for the demo, the stream generator and the model communicate through a message broker.
+\section{Shared event loop}
+All models run in one event loop over chronologically sorted transactions; data are never shuffled. Each transaction is scored on arrival, then placed in a delayed-label queue. When its label arrives, online models learn from it immediately, while batch models use it at their next scheduled retraining. Features are computed at arrival time from past transactions only and are never recomputed when the label arrives.
 
-\begin{figure}[h]
-\centering
-\begin{tikzpicture}[node distance=0.6cm and 0.5cm, every node/.style={font=\small},
-  box/.style={draw, rounded corners, align=center, minimum width=2.6cm, minimum height=1.1cm}]
-  \node[box] (gen) {Transaction\\stream generator};
-  \node[box, right=of gen] (feat) {Windowed\\features};
-  \node[box, right=of feat] (model) {Online model\\+ drift detection};
-  \node[box, below=of model] (alert) {Alerts\\+ dashboard};
-  \node[box, below=of feat] (label) {Delayed labels};
-  \draw[-{Stealth}] (gen) -- (feat);
-  \draw[-{Stealth}] (feat) -- (model);
-  \draw[-{Stealth}] (model) -- (alert);
-  \draw[-{Stealth}] (label) -- node[below, font=\footnotesize]{update} (model);
-  \draw[-{Stealth}] (gen) |- (label);
-\end{tikzpicture}
-\caption{System architecture}
-\label{fig:arch}
-\end{figure}
-
-\section{Data generator with drift and delayed labels}
-Genuine transactions come from the Fraud Detection Handbook generator~\cite{leborgne2022fraud}: 5,000 customers, 10,000 terminals and 183 days, for a total of 1,754,155 transactions. Frauds are injected with the handbook's three scenarios: (1) amounts above a threshold, (2) terminals compromised for 28 days, and (3) cards compromised for 14 days, with a third of their transactions inflated five times. With the default settings about 0.84\% of transactions are fraudulent.
-
-The project extends the generator in two directions.
-
-\textbf{Controlled drift.} Each scenario's parameters can change from a given day on (a drift event). Two drift types not present in the handbook are added: higher spending by genuine customers (virtual drift that breaks the ``large amount means fraud'' rule) and a new attack type appearing mid-stream (card testing: many very small transactions on compromised cards). Table~\ref{tab:drift} lists the drift setups used in the experiments.
+\section{Delayed and noisy labels}
+Labels follow the protocol's arrival model (Table~\ref{tab:delay}). With $D = 7$ days, about 30\% of fraud labels arrive within one day and 80\% within seven. Models learn from the observed label; every metric uses the true label.
 
 \begin{table}[h]
 \centering
-\caption{Drift setups}
-\label{tab:drift}
-\begin{tabular}{lll}
+\caption{Label arrival model}
+\label{tab:delay}
+\begin{tabular}{lp{6.8cm}l}
 \toprule
-Name & Start day & Change \\
+Transaction & Label arrives at & Label received \\
 \midrule
-\texttt{none} & -- & No drift \\
-\texttt{fraud\_adapts} & 90 & Stolen-card amount inflation $\times5 \rightarrow \times2$, 2 $\rightarrow$ 4 terminals/day \\
-\texttt{holiday} & 100--129 & Genuine spending +40\% \\
-\texttt{new\_attack} & 110 & Card testing appears, 5 cards/day \\
+Genuine & $t + D$ & genuine \\
+Reported fraud (95\%) & $t + d$, $d \sim$ log-normal(median $0.3D$, $\sigma = 1.41$), capped at $D$ & fraud \\
+Unreported fraud (5\%) & $t + D$ & genuine (label noise) \\
 \bottomrule
 \end{tabular}
 \end{table}
 
-\textbf{Delayed labels.} Each transaction also gets the time its label becomes known: genuine transactions are confirmed after 7 days without a complaint; fraudulent ones after an investigation whose length is exponentially distributed with a mean of 2 days.
+\section{Data and splits}
+PaySim is the main stream (TRANSFER and CASH\_OUT only, balance columns and \texttt{isFlaggedFraud} removed, $D = 48$ hours, daily chunks). ULB checks the pipeline ($D = 3$ hours, 3-hour chunks). Each stream is split by row count: 0--20\% trains tuning candidates, 20--50\% (dev) selects hyperparameters, and 50--100\% (suffix) is locked for the final comparison. Batch models train only on transactions older than $t_0 - D$, whose labels have all arrived.
+
+\section{Supplementary synthetic scenario}
+The Fraud Detection Handbook generator~\cite{leborgne2022fraud} is extended with drift events (fraud parameters that change from a given day, higher genuine spending, a new card-testing attack) and uses the same label arrival model. It is used only to illustrate model behaviour under controlled drift.
 
 \section{Evaluation module}
-The evaluation module runs a prequential loop over the stream: each transaction is scored first and only used for training once its label is available. The module records the score, label and scoring time of every transaction, then computes PR-AUC, daily Precision@k and Card Precision@k, latency and throughput.
-
-\section{Real-time pipeline}
-% TODO (week 6): Redpanda/Kafka, consumer, Redis, Streamlit, Docker Compose.
+The module computes, per chunk of the suffix: Pr@$k$ and Recall@$k$ with $k = \alpha \times$ prefix fraud rate $\times$ chunk size ($\alpha = 1$); AUC-PR over windows with at least 30 frauds; precision, recall and F1 at a threshold set from the previous chunk's scores; and cost (latency p50/p95/p99, total update time, throughput, peak memory). Confidence intervals use a moving-block bootstrap over chunks. Accuracy and ROC-AUC are not reported because they are uninformative under extreme imbalance~\cite{saito2015prc}. Each run also logs how many labels, fraud labels and noisy labels the model learned from.
