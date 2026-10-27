@@ -4,11 +4,16 @@ import pytest
 from river import linear_model, preprocessing
 
 from fraudstream.evaluation import (
-    card_precision_at_k,
-    precision_at_k,
+    alert_budget,
+    block_bootstrap_ci,
+    precision_recall_at_k,
     prequential,
     summarize,
+    threshold_metrics,
+    windowed_pr_auc,
 )
+
+DAY = pd.Timedelta(days=1)
 
 
 def make_stream(n_days=20, per_day=200, seed=0):
@@ -36,22 +41,27 @@ def model():
 
 def test_learns_useful_signal():
     rec = prequential(make_stream(), model(), ["TX_AMOUNT"])
-    out = summarize(rec, k=10, burn_in_days=2)
+    out = summarize(rec[rec.TX_DATETIME >= rec.TX_DATETIME.min() + 2 * DAY], DAY,
+                    prefix_fraud_rate=0.02, min_frauds=10)
+    assert out["precision@k"] > 0.5
     assert out["pr_auc"] > 0.5
-    assert out["roc_auc"] > 0.9
+    assert out["precision@k_ci_low"] <= out["precision@k"] <= out["precision@k_ci_high"]
 
 
 def test_throughput_counts_learning_time():
     rec = prequential(make_stream(n_days=5), model(), ["TX_AMOUNT"])
-    out = summarize(rec, k=10)
+    out = summarize(rec, DAY, prefix_fraud_rate=0.02)
     scoring_only = len(rec) / (rec["latency_ms"].sum() / 1000.0)
     assert out["throughput_tx_per_s"] < scoring_only
+    assert out["update_time_s"] > 0
+    assert out["latency_p50_ms"] <= out["latency_p99_ms"]
 
 
 def test_label_delay_hurts_early_days():
     df = make_stream(n_days=10)
-    no_delay = summarize(prequential(df, model(), ["TX_AMOUNT"]), k=10)
-    delayed = summarize(prequential(df, model(), ["TX_AMOUNT"], label_delay_days=7), k=10)
+    no_delay = summarize(prequential(df, model(), ["TX_AMOUNT"]), DAY, 0.02, min_frauds=10)
+    delayed = summarize(prequential(df, model(), ["TX_AMOUNT"], label_delay_days=7), DAY, 0.02,
+                        min_frauds=10)
     assert delayed["pr_auc"] < no_delay["pr_auc"]
 
 
@@ -61,42 +71,70 @@ def test_score_before_learn():
     rec = prequential(df, model(), ["TX_AMOUNT"])
     assert len(rec) == len(df)
     assert rec["score"].iloc[0] == pytest.approx(0.5)
+    assert rec["labels_seen"].iloc[0] == 0
 
 
 def test_uses_label_available_column():
     """A label that only arrives at the end must not be learned earlier."""
     df = make_stream(n_days=10)
-    df["LABEL_AVAILABLE_AT"] = df["TX_DATETIME"].max() + pd.Timedelta(days=1)
+    df["LABEL_AVAILABLE_AT"] = df["TX_DATETIME"].max() + DAY
     rec = prequential(df, model(), ["TX_AMOUNT"])
     assert rec["score"].nunique() == 1  # never learned, so every score is the prior
+    assert rec.attrs["labels_learned"] == 0
 
 
-def test_card_precision_removes_detected_cards():
-    d1, d2 = pd.Timestamp("2026-04-01 10:00"), pd.Timestamp("2026-04-02 10:00")
-    rec = pd.DataFrame(
-        {
-            "TX_DATETIME": [d1, d1, d2, d2],
-            "CUSTOMER_ID": [1, 2, 1, 2],
-            "TX_FRAUD": [1, 0, 1, 0],
-            "score": [0.9, 0.1, 0.9, 0.1],
-        }
-    )
-    kept = card_precision_at_k(rec, k=1, remove_detected=False)
-    removed = card_precision_at_k(rec, k=1, remove_detected=True)
-    assert list(kept) == [1.0, 1.0]
-    assert list(removed) == [1.0, 0.0]  # card 1 already blocked on day 2
+def test_learns_observed_label_but_scores_true_label():
+    df = make_stream(n_days=5)
+    df["OBSERVED_LABEL"] = 0  # every fraud unreported
+    rec = prequential(df, model(), ["TX_AMOUNT"])
+    assert rec.attrs["fraud_labels_learned"] == 0
+    assert rec.attrs["noisy_labels_learned"] > 0
+    assert rec["TX_FRAUD"].sum() == df["TX_FRAUD"].sum()
 
 
-def test_card_precision_counts_cards_once():
-    t = pd.Timestamp("2026-04-01 10:00")
-    rec = pd.DataFrame(
-        {
-            "TX_DATETIME": [t] * 4,
-            "CUSTOMER_ID": [1, 1, 2, 3],
-            "TX_FRAUD": [1, 1, 0, 0],
-            "score": [0.9, 0.8, 0.7, 0.1],
-            "latency_ms": [0.1] * 4,
-        }
-    )
-    assert precision_at_k(rec, k=2).iloc[0] == pytest.approx(1.0)
-    assert card_precision_at_k(rec, k=2).iloc[0] == pytest.approx(0.5)
+def test_alert_budget():
+    assert alert_budget(0.002, 10_000) == 20
+    assert alert_budget(0.002, 10_000, alpha=0.5) == 10
+    assert alert_budget(0.0001, 100) == 1
+
+
+def records(scores, labels, days):
+    t0 = pd.Timestamp("2026-04-01 10:00")
+    return pd.DataFrame({"TX_DATETIME": [t0 + d * DAY for d in days],
+                         "TX_FRAUD": labels, "score": scores})
+
+
+def test_precision_recall_at_k_per_chunk():
+    rec = records(scores=[0.9, 0.8, 0.1, 0.2, 0.9, 0.3, 0.2, 0.1],
+                  labels=[1, 0, 1, 0, 0, 1, 0, 0],
+                  days=[0, 0, 0, 0, 1, 1, 1, 1])
+    out = precision_recall_at_k(rec, DAY, prefix_fraud_rate=0.25)  # k = 1 per chunk
+    assert list(out["k"]) == [1, 1]
+    assert list(out["precision"]) == [1.0, 0.0]
+    assert list(out["recall"]) == [0.5, 0.0]
+
+
+def test_threshold_from_previous_chunk():
+    rec = records(scores=[0.9, 0.5, 0.1, 0.0, 0.95, 0.6, 0.4, 0.2],
+                  labels=[1, 0, 0, 0, 1, 1, 0, 0],
+                  days=[0, 0, 0, 0, 1, 1, 1, 1])
+    out = threshold_metrics(rec, DAY, prefix_fraud_rate=0.25)
+    assert len(out) == 1  # first chunk has no previous chunk
+    row = out.iloc[0]
+    assert 0.5 <= row["threshold"] < 0.9  # top 1 of 4 on day 0
+    assert row["threshold"] == pytest.approx(0.6)  # 0.75 quantile of day 0
+    assert row["alerts"] == 1 and row["precision"] == 1.0 and row["recall"] == 0.5
+
+
+def test_windowed_pr_auc_merges_until_enough_frauds():
+    rec = records(scores=[0.9, 0.1] * 6, labels=[1, 0] * 6, days=[0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5])
+    out = windowed_pr_auc(rec, DAY, min_frauds=2)
+    assert list(out["n_fraud"]) == [2, 2, 2]
+    assert (out["pr_auc"] == 1.0).all()
+
+
+def test_block_bootstrap_ci_contains_mean():
+    x = np.random.default_rng(0).normal(0.3, 0.1, 60)
+    mean, lo, hi = block_bootstrap_ci(x)
+    assert lo < mean < hi
+    assert hi - lo < 0.1

@@ -1,19 +1,19 @@
 \chapter{Experiments and results}
 
 \section{Experimental setup}
-% TODO: data (drift setups), features, models, hyperparameters, k = 100, burn-in period.
+% TODO: datasets, features, Optuna budget (30 trials), seeds (at least 5), alpha levels.
 
-\section{Batch versus online models}
-% TODO: table comparing PR-AUC and Card Precision@100.
+\section{HAT variants}
+% TODO: Pr@k, Recall@k and AUC-PR of HAT-IG-NBA, HAT-Gini-MC and HAT-Hellinger-NBA on PaySim, with CIs.
 
-\section{Effect of imbalance handling}
-% TODO
+\section{Per-class drift detection}
+% TODO: HAT with per-class detector versus the best base HAT; learning curves on the prefix.
 
-\section{Drift detection and adaptation}
-% TODO: daily Card Precision@100 plot with drift days marked.
+\section{Comparison with ARF and batch models}
+% TODO: best HAT versus ARF and Static/Batch XGBoost; margin delta and non-inferiority test.
 
-\section{Effect of delayed labels}
-% TODO
+\section{Sensitivity to label delay and label noise}
+% TODO: unreported-fraud rate 0\%, 5\%, 20\%.
 
-\section{Latency and throughput}
-% TODO
+\section{Cost}
+% TODO: latency p50/p95/p99, update time, throughput, peak memory.

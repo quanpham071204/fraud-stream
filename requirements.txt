@@ -1,21 +1,15 @@
-# Đợt 1: nghiên cứu
 river
 scikit-learn
 xgboost
-lightgbm
-imbalanced-learn
+optuna
+scipy
 pandas
 numpy
 matplotlib
 seaborn
 jupyter
-mlflow
 pytest
 pyarrow
 
-# Đợt 2: hệ thống (cài khi làm pipeline, tuần 9-10)
-# confluent-kafka
-# redis
+# MVP demo at the end of the project (not needed for the experiments)
 # streamlit
-# fastapi
-# uvicorn

@@ -22,17 +22,18 @@ The problem has four main difficulties:
 \end{enumerate}
 
 \section{Objectives}
-This project builds and evaluates a credit card fraud detection system based on online learning over a transaction stream. Specifically, it:
+This project is one branch of a larger study that compares Online ML, Batch ML and Static ML for fraud detection under a fair evaluation protocol (Experimental Protocol v2). The study asks whether online models reach performance equivalent to batch models within a pre-declared margin, and at what update cost.
+
+Within that study, this project focuses on Hoeffding Adaptive Trees (HAT)~\cite{bifet2009hat} under class imbalance and delayed labels. Specifically, it:
 \begin{itemize}
-  \item simulates a transaction stream with controlled concept drift and label delay;
-  \item compares batch models with online learning models;
-  \item evaluates techniques for class imbalance, drift detection and delayed labels;
-  \item builds a small real-time pipeline to demonstrate the system and measure processing latency.
+  \item implements the protocol's evaluation loop: delayed and noisy labels, a 20/30/50 split and per-chunk metrics;
+  \item compares three HAT variants that differ in split criterion and leaf prediction (information gain, Gini, Hellinger);
+  \item tests a per-class drift detector that monitors errors on fraudulent transactions separately from genuine ones;
+  \item compares the best HAT with Adaptive Random Forest and with Static and Batch XGBoost.
 \end{itemize}
 
 \section{Scope}
-% TODO: update once the supervisor confirms the real-time system requirement.
-The project uses simulated data from the Fraud Detection Handbook generator~\cite{leborgne2022fraud}, extended with drift and label delay, and the anonymised real-world ULB dataset for comparison.
+Experiments use PaySim as the main stream and the ULB dataset as a pipeline check, as set by the protocol. The synthetic generator built on the Fraud Detection Handbook~\cite{leborgne2022fraud} is kept as a supplementary scenario with controlled drift. Building a production real-time system (message brokers, dashboards) is out of scope; a small demo replaying the stream may be added at the end.
 
 \section{Report structure}
-Chapter~2 covers the background. Chapter~3 reviews related work. Chapter~4 describes the system design. Chapter~5 presents the experiments and results. Chapter~6 discusses limitations and applications. Chapter~7 concludes and outlines future work.
+Chapter~2 covers the background. Chapter~3 reviews related work. Chapter~4 describes the experimental framework. Chapter~5 presents the experiments and results. Chapter~6 discusses limitations and applications. Chapter~7 concludes and outlines future work.

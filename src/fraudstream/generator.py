@@ -12,9 +12,11 @@ Builds on the Fraud Detection Handbook simulator (see handbook_sim.py):
      of fraud;
    - card testing: a new fraud pattern appears (many tiny amounts on
      compromised cards) that the model has never seen before that day.
-4. Every transaction gets LABEL_AVAILABLE_AT, the time its true label
-   reaches the model: frauds after an investigation delay, genuine
-   transactions after a fixed confirmation delay.
+4. Every transaction gets LABEL_AVAILABLE_AT and OBSERVED_LABEL following
+   the protocol v2 delay model (fraudstream.labels).
+
+The main experiments use PaySim and ULB (fraudstream.datasets); this
+generator is kept as a supplementary scenario with controlled drift.
 
 With no drift events the fraud labels follow the handbook's add_frauds.
 """
@@ -28,6 +30,7 @@ import numpy as np
 import pandas as pd
 
 from .handbook_sim import generate_genuine_dataset
+from .labels import add_protocol_labels
 
 
 @dataclass(frozen=True)
@@ -127,30 +130,19 @@ def inject_frauds(customers: pd.DataFrame, terminals: pd.DataFrame, tx: pd.DataF
 
 
 def add_label_delay(tx: pd.DataFrame, genuine_delay_days: float = 7.0,
-                    fraud_delay_mean_days: float = 2.0, seed: int = 0) -> pd.DataFrame:
-    """Add LABEL_AVAILABLE_AT.
-
-    Genuine transactions are confirmed after a fixed delay (no complaint
-    within the period). Frauds are confirmed after an investigation whose
-    length is exponential with the given mean, so some arrive the same day
-    and some much later.
-    """
-    tx = tx.copy()
-    rng = np.random.default_rng(seed)
-    delay_days = np.where(
-        tx["TX_FRAUD"].to_numpy() == 1,
-        rng.exponential(fraud_delay_mean_days, len(tx)),
-        genuine_delay_days,
-    )
-    tx["LABEL_AVAILABLE_AT"] = tx["TX_DATETIME"] + pd.to_timedelta(delay_days, unit="D")
-    return tx
+                    unreported_rate: float = 0.05, seed: int = 0) -> pd.DataFrame:
+    """Add LABEL_AVAILABLE_AT and OBSERVED_LABEL with the protocol v2 delay
+    model (see fraudstream.labels): genuine and unreported frauds after D,
+    reported frauds after a log-normal delay capped at D."""
+    return add_protocol_labels(tx, pd.Timedelta(days=genuine_delay_days),
+                               unreported_rate=unreported_rate, seed=seed)
 
 
 def generate_stream(n_customers: int = 5000, n_terminals: int = 10000, nb_days: int = 183,
                     start_date: str = "2018-04-01", r: float = 5,
                     base: FraudParams = FraudParams(),
                     events: list[DriftEvent] | None = None,
-                    genuine_delay_days: float = 7.0, fraud_delay_mean_days: float = 2.0,
+                    genuine_delay_days: float = 7.0, unreported_rate: float = 0.05,
                     seed: int = 0) -> pd.DataFrame:
     """One call: genuine transactions, frauds with drift, label delays."""
     customers, terminals, tx = generate_genuine_dataset(
@@ -158,7 +150,7 @@ def generate_stream(n_customers: int = 5000, n_terminals: int = 10000, nb_days: 
         start_date=start_date, r=r,
     )
     tx = inject_frauds(customers, terminals, tx, base=base, events=events)
-    return add_label_delay(tx, genuine_delay_days, fraud_delay_mean_days, seed=seed)
+    return add_label_delay(tx, genuine_delay_days, unreported_rate, seed=seed)
 
 
 # Ready-made drift setups for experiments.

@@ -24,13 +24,14 @@ In practice only a small share of transactions is investigated and labelled quic
 % TODO: feedback model and delayed model.
 
 \section{Evaluation metrics}
-Because the data is highly imbalanced, accuracy says little about quality. The project uses:
+Because the data is highly imbalanced, accuracy and ROC-AUC say little about quality~\cite{saito2015prc}. Following the protocol, the project uses:
 \begin{itemize}
-  \item \textbf{PR-AUC} (average precision): the area under the precision--recall curve.
-  \item \textbf{Precision@k}: the share of frauds among the $k$ highest-scored transactions each day, matching the number of alerts investigators can handle.
-  \item \textbf{Card Precision@k}: the share of compromised cards among the $k$ riskiest cards each day; cards already detected are excluded on later days~\cite{leborgne2022fraud}.
-  \item \textbf{Latency and throughput}: the time to score one transaction and the number of transactions processed per second.
+  \item \textbf{Pr@$k$ and Recall@$k$ per chunk} (primary): among the $k$ highest-scored transactions of a chunk, the share that are fraud, and the share of the chunk's frauds they cover. The alert budget $k$ scales with the chunk: $k = \alpha \times$ prefix fraud rate $\times$ chunk size.
+  \item \textbf{AUC-PR} (average precision) per window with at least 30 frauds, with block-bootstrap confidence intervals.
+  \item \textbf{Precision, recall and F1} at a threshold taken from the previous chunk's scores so that it matches the alert budget.
+  \item \textbf{Cost}: scoring latency (p50/p95/p99), total model update time, throughput and peak memory.
 \end{itemize}
 \begin{equation}
-  \text{Card Precision@}k(d) = \frac{\left|\{c \in \text{Top}_k(d) : c \text{ is compromised on day } d\}\right|}{k}
+  \text{Pr@}k(c) = \frac{\left|\{x \in \text{Top}_k(c) : x \text{ is fraud}\}\right|}{k},
+  \qquad k = \alpha \cdot \pi_{\text{prefix}} \cdot |c|
 \end{equation}
