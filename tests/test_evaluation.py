@@ -6,6 +6,7 @@ from river import linear_model, preprocessing
 from fraudstream.evaluation import (
     alert_budget,
     block_bootstrap_ci,
+    expected_hits_at_k,
     precision_recall_at_k,
     prequential,
     summarize,
@@ -159,3 +160,27 @@ def test_quiet_full_last_chunk_is_kept():
     rec = pd.DataFrame({"TX_DATETIME": [t0 + pd.Timedelta(hours=h) for h in hours],
                         "TX_FRAUD": 0, "score": 0.5})
     assert len(precision_recall_at_k(rec, DAY, prefix_fraud_rate=0.1)) == 3
+
+
+def test_ties_at_k_do_not_depend_on_row_order():
+    # k = 2; one clear top score, then 4 transactions tied, 1 of them fraud.
+    scores = np.array([0.9, 0.5, 0.5, 0.5, 0.5, 0.1])
+    labels = np.array([1, 1, 0, 0, 0, 0])
+    hits, tied = expected_hits_at_k(scores, labels, 2)
+    assert hits == pytest.approx(1.25) and tied == 4
+    hits_rev, _ = expected_hits_at_k(scores, labels[[0, 4, 3, 2, 1, 5]], 2)
+    assert hits_rev == pytest.approx(hits)
+
+
+def test_constant_scores_give_base_rate():
+    rec = records(scores=[0.5] * 8, labels=[1, 0, 0, 0, 1, 0, 0, 0], days=[0] * 8)
+    out = precision_recall_at_k(rec, DAY, prefix_fraud_rate=0.25, drop_partial=False)  # k = 2
+    assert out["precision"].iat[0] == pytest.approx(0.25)
+    assert out["tied"].iat[0] == 8
+
+
+def test_few_chunks_ci_warns_and_is_flagged():
+    with pytest.warns(UserWarning, match="not reliable"):
+        block_bootstrap_ci([0.13, 0.0, 0.11, 0.0])
+    rec = prequential(make_stream(n_days=4), model(), ["TX_AMOUNT"])
+    assert summarize(rec, DAY, prefix_fraud_rate=0.02)["ci_reliable"] is False
