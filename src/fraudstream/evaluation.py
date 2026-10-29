@@ -9,7 +9,8 @@ once that label arrives. The model learns from OBSERVED_LABEL (which
 includes unreported frauds labelled genuine); every metric uses the true
 TX_FRAUD.
 
-Comparative metrics (protocol, Table 4), computed per chunk:
+Comparative metrics (protocol, Table 4), computed per chunk (chunks start
+at the first transaction passed in; a short last chunk is dropped):
 - Pr@k and Recall@k, k = alpha * prefix fraud rate * chunk size (primary);
 - AUC-PR per window with at least 30 frauds, block-bootstrap CI;
 - precision, recall, F1 at a threshold set from the previous chunk;
@@ -140,17 +141,35 @@ def chunk_index(records: pd.DataFrame, chunk: pd.Timedelta,
     return (origin + n * chunk).rename("chunk")
 
 
+def iter_chunks(records: pd.DataFrame, chunk: pd.Timedelta, drop_partial: bool = True,
+                min_fraction: float = 0.5):
+    """Yield (chunk start, rows) in time order.
+
+    Segment cut-offs rarely fall on a chunk boundary, so the last chunk is
+    often a short remainder (e.g. 2 hours of a 1-day chunk). With
+    drop_partial it is left out when it has fewer than `min_fraction` of
+    the median rows of the other chunks.
+    """
+    groups = list(records.groupby(chunk_index(records, chunk), sort=True))
+    if drop_partial and len(groups) > 1:
+        median = np.median([len(g) for _, g in groups[:-1]])
+        if len(groups[-1][1]) < min_fraction * median:
+            groups = groups[:-1]
+    return groups
+
+
 def alert_budget(prefix_fraud_rate: float, chunk_size: int, alpha: float = 1.0) -> int:
     """k = alpha * prefix fraud rate * chunk size, at least 1."""
     return max(1, round(alpha * prefix_fraud_rate * chunk_size))
 
 
 def precision_recall_at_k(records: pd.DataFrame, chunk: pd.Timedelta,
-                          prefix_fraud_rate: float, alpha: float = 1.0) -> pd.DataFrame:
+                          prefix_fraud_rate: float, alpha: float = 1.0,
+                          drop_partial: bool = True) -> pd.DataFrame:
     """Per chunk: Pr@k (share of fraud among the k highest scores) and
     Recall@k (share of the chunk's frauds caught in the top k)."""
     rows = {}
-    for start, g in records.groupby(chunk_index(records, chunk), sort=True):
+    for start, g in iter_chunks(records, chunk, drop_partial):
         k = alert_budget(prefix_fraud_rate, len(g), alpha)
         hits = int(g.nlargest(k, "score")[LABEL_COL].sum())
         n_fraud = int(g[LABEL_COL].sum())
@@ -166,13 +185,14 @@ def precision_recall_at_k(records: pd.DataFrame, chunk: pd.Timedelta,
 
 
 def threshold_metrics(records: pd.DataFrame, chunk: pd.Timedelta,
-                      prefix_fraud_rate: float, alpha: float = 1.0) -> pd.DataFrame:
+                      prefix_fraud_rate: float, alpha: float = 1.0,
+                      drop_partial: bool = True) -> pd.DataFrame:
     """Per chunk: precision, recall and F1 at a threshold equal to the
     previous chunk's score quantile that matches the alert budget.
     The first chunk has no previous chunk and is left out."""
     rows = {}
     prev = None
-    for start, g in records.groupby(chunk_index(records, chunk), sort=True):
+    for start, g in iter_chunks(records, chunk, drop_partial):
         if prev is not None:
             k_prev = alert_budget(prefix_fraud_rate, len(prev), alpha)
             thr = np.quantile(prev["score"], 1 - k_prev / len(prev))
@@ -190,12 +210,12 @@ def threshold_metrics(records: pd.DataFrame, chunk: pd.Timedelta,
 
 
 def windowed_pr_auc(records: pd.DataFrame, chunk: pd.Timedelta,
-                    min_frauds: int = 30) -> pd.DataFrame:
+                    min_frauds: int = 30, drop_partial: bool = True) -> pd.DataFrame:
     """AUC-PR per window. Consecutive chunks are merged until a window has
     at least `min_frauds` frauds; a short tail is dropped."""
     rows = []
     buf: list[pd.DataFrame] = []
-    for start, g in records.groupby(chunk_index(records, chunk), sort=True):
+    for start, g in iter_chunks(records, chunk, drop_partial):
         buf.append(g)
         w = pd.concat(buf)
         n_fraud = int(w[LABEL_COL].sum())
@@ -245,12 +265,12 @@ def cost_summary(records: pd.DataFrame) -> dict:
 
 
 def summarize(records: pd.DataFrame, chunk: pd.Timedelta, prefix_fraud_rate: float,
-              alpha: float = 1.0, min_frauds: int = 30) -> dict:
+              alpha: float = 1.0, min_frauds: int = 30, drop_partial: bool = True) -> dict:
     """Headline numbers for one run. Pass only the segment to report
     (e.g. the suffix) and the fraud rate measured on the prefix."""
-    prk = precision_recall_at_k(records, chunk, prefix_fraud_rate, alpha)
-    thr = threshold_metrics(records, chunk, prefix_fraud_rate, alpha)
-    auc = windowed_pr_auc(records, chunk, min_frauds)
+    prk = precision_recall_at_k(records, chunk, prefix_fraud_rate, alpha, drop_partial)
+    thr = threshold_metrics(records, chunk, prefix_fraud_rate, alpha, drop_partial)
+    auc = windowed_pr_auc(records, chunk, min_frauds, drop_partial)
     out = {"n_transactions": len(records), "fraud_rate": float(records[LABEL_COL].mean()),
            "n_chunks": len(prk)}
     for name, series in [("precision@k", prk["precision"]), ("recall@k", prk["recall"]),
