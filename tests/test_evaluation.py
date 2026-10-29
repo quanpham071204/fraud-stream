@@ -99,6 +99,8 @@ def test_alert_budget():
 
 
 def records(scores, labels, days):
+    """Hand-built records with every transaction of a day at 10:00. Each day
+    spans no time, so tests on these pass drop_partial=False."""
     t0 = pd.Timestamp("2026-04-01 10:00")
     return pd.DataFrame({"TX_DATETIME": [t0 + d * DAY for d in days],
                          "TX_FRAUD": labels, "score": scores})
@@ -108,7 +110,7 @@ def test_precision_recall_at_k_per_chunk():
     rec = records(scores=[0.9, 0.8, 0.1, 0.2, 0.9, 0.3, 0.2, 0.1],
                   labels=[1, 0, 1, 0, 0, 1, 0, 0],
                   days=[0, 0, 0, 0, 1, 1, 1, 1])
-    out = precision_recall_at_k(rec, DAY, prefix_fraud_rate=0.25)  # k = 1 per chunk
+    out = precision_recall_at_k(rec, DAY, prefix_fraud_rate=0.25, drop_partial=False)  # k = 1
     assert list(out["k"]) == [1, 1]
     assert list(out["precision"]) == [1.0, 0.0]
     assert list(out["recall"]) == [0.5, 0.0]
@@ -118,7 +120,7 @@ def test_threshold_from_previous_chunk():
     rec = records(scores=[0.9, 0.5, 0.1, 0.0, 0.95, 0.6, 0.4, 0.2],
                   labels=[1, 0, 0, 0, 1, 1, 0, 0],
                   days=[0, 0, 0, 0, 1, 1, 1, 1])
-    out = threshold_metrics(rec, DAY, prefix_fraud_rate=0.25)
+    out = threshold_metrics(rec, DAY, prefix_fraud_rate=0.25, drop_partial=False)
     assert len(out) == 1  # first chunk has no previous chunk
     row = out.iloc[0]
     assert 0.5 <= row["threshold"] < 0.9  # top 1 of 4 on day 0
@@ -128,7 +130,7 @@ def test_threshold_from_previous_chunk():
 
 def test_windowed_pr_auc_merges_until_enough_frauds():
     rec = records(scores=[0.9, 0.1] * 6, labels=[1, 0] * 6, days=[0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5])
-    out = windowed_pr_auc(rec, DAY, min_frauds=2)
+    out = windowed_pr_auc(rec, DAY, min_frauds=2, drop_partial=False)
     assert list(out["n_fraud"]) == [2, 2, 2]
     assert (out["pr_auc"] == 1.0).all()
 
@@ -141,8 +143,19 @@ def test_block_bootstrap_ci_contains_mean():
 
 
 def test_short_last_chunk_is_dropped():
-    # Two full days of 4 transactions, then a 1-transaction remainder.
-    rec = records(scores=[0.9, 0.1, 0.2, 0.3] * 2 + [0.9], labels=[1, 0, 0, 0] * 2 + [0],
-                  days=[0] * 4 + [1] * 4 + [2])
+    # Two full days, then a remainder covering only 2 hours of day 2.
+    t0 = pd.Timestamp("2026-04-01 00:00")
+    hours = [0, 6, 12, 23, 24, 30, 36, 47, 48, 50]
+    rec = pd.DataFrame({"TX_DATETIME": [t0 + pd.Timedelta(hours=h) for h in hours],
+                        "TX_FRAUD": [1, 0, 0, 0] * 2 + [0, 0], "score": [0.5] * 10})
     assert len(precision_recall_at_k(rec, DAY, prefix_fraud_rate=0.25)) == 2
     assert len(precision_recall_at_k(rec, DAY, prefix_fraud_rate=0.25, drop_partial=False)) == 3
+
+
+def test_quiet_full_last_chunk_is_kept():
+    # The last day has few transactions but covers the whole day.
+    t0 = pd.Timestamp("2026-04-01 00:00")
+    hours = list(range(0, 24)) + list(range(24, 48)) + [48, 71]
+    rec = pd.DataFrame({"TX_DATETIME": [t0 + pd.Timedelta(hours=h) for h in hours],
+                        "TX_FRAUD": 0, "score": 0.5})
+    assert len(precision_recall_at_k(rec, DAY, prefix_fraud_rate=0.1)) == 3
