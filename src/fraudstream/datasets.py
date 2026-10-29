@@ -20,7 +20,8 @@ ORIGIN = pd.Timestamp("2020-01-01")
 
 @dataclass(frozen=True)
 class DatasetConfig:
-    delay: pd.Timedelta          # confirmation period D
+    delay: pd.Timedelta          # confirmation period D on the untrimmed data;
+                                 # after trimming use labels.protocol_delay(df)
     chunk: pd.Timedelta          # evaluation chunk
     retrain_every: pd.Timedelta  # batch retraining schedule
 

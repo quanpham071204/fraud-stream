@@ -138,3 +138,11 @@ def test_block_bootstrap_ci_contains_mean():
     mean, lo, hi = block_bootstrap_ci(x)
     assert lo < mean < hi
     assert hi - lo < 0.1
+
+
+def test_short_last_chunk_is_dropped():
+    # Two full days of 4 transactions, then a 1-transaction remainder.
+    rec = records(scores=[0.9, 0.1, 0.2, 0.3] * 2 + [0.9], labels=[1, 0, 0, 0] * 2 + [0],
+                  days=[0] * 4 + [1] * 4 + [2])
+    assert len(precision_recall_at_k(rec, DAY, prefix_fraud_rate=0.25)) == 2
+    assert len(precision_recall_at_k(rec, DAY, prefix_fraud_rate=0.25, drop_partial=False)) == 3
