@@ -145,15 +145,16 @@ def iter_chunks(records: pd.DataFrame, chunk: pd.Timedelta, drop_partial: bool =
                 min_fraction: float = 0.5):
     """Yield (chunk start, rows) in time order.
 
-    Segment cut-offs rarely fall on a chunk boundary, so the last chunk is
-    often a short remainder (e.g. 2 hours of a 1-day chunk). With
-    drop_partial it is left out when it has fewer than `min_fraction` of
-    the median rows of the other chunks.
+    Chunks start at the first transaction, so only the last one can be cut
+    short by the end of the segment (e.g. 2 hours of a 1-day chunk). With
+    drop_partial it is left out when its transactions span less than
+    `min_fraction` of the chunk length. The test is on time, not on row
+    count, so a full but quiet chunk is kept.
     """
     groups = list(records.groupby(chunk_index(records, chunk), sort=True))
     if drop_partial and len(groups) > 1:
-        median = np.median([len(g) for _, g in groups[:-1]])
-        if len(groups[-1][1]) < min_fraction * median:
+        start, last = groups[-1]
+        if last[TIME_COL].max() - start < min_fraction * chunk:
             groups = groups[:-1]
     return groups
 
