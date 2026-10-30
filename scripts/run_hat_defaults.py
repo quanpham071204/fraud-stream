@@ -7,11 +7,14 @@ from fraudstream.datasets import CONFIGS, load_paysim
 from fraudstream.labels import (
     add_protocol_labels,
     protocol_splits,
+    protocol_delay,
     segment,
 )
 from fraudstream.evaluation import (
     prequential,
     precision_recall_at_k,
+    iter_chunks,
+    block_bootstrap_ci,
 )
 
 
@@ -38,8 +41,11 @@ def main():
     df = df.iloc[:n].copy()
 
     # Generate one shared set of delayed labels for all three models.
-    df = add_protocol_labels(df, cfg.delay, seed=args.seed)
+    delay = protocol_delay(df)
+    df = add_protocol_labels(df, delay, seed=args.seed)
     splits = protocol_splits(df)
+
+    print(f"Confirmation delay D: {delay}")
 
     # In the current code, the prefix covers 0–50%, including tuning and dev.
     prefix = segment(df, splits, "prefix")
@@ -91,28 +97,58 @@ def main():
             dev_records,
             cfg.chunk,
             prefix_rate,
+            drop_partial=True,
         )
 
-        precision = float(chunks["precision"].mean())
-        recall = float(chunks["recall"].mean())
+        # Use the same chunks for metrics and score diagnostics.
+        for chunk_start, group in iter_chunks(
+            dev_records, cfg.chunk, drop_partial=True
+        ):
+            chunks.loc[chunk_start, "score_nunique"] = group["score"].nunique()
+
+        precision, precision_low, precision_high = block_bootstrap_ci(
+            chunks["precision"], seed=args.seed
+        )
+        recall, recall_low, recall_high = block_bootstrap_ci(
+            chunks["recall"], seed=args.seed
+        )
+
         elapsed = time.perf_counter() - start
 
         print(chunks.to_string())
         print(f"Mean dev Pr@k:     {precision:.6f}")
         print(f"Mean dev Recall@k: {recall:.6f}")
+        print(f"Dev Pr@k 95% CI:     [{precision_low:.6f}, {precision_high:.6f}]")
+        print(f"Dev Recall@k 95% CI: [{recall_low:.6f}, {recall_high:.6f}]")
         print(f"Labels learned:    {records.attrs['labels_learned']:,}")
         print(f"Fraud labels:      "
               f"{records.attrs['fraud_labels_learned']:,}")
         print(f"Elapsed time:      {elapsed:.1f} seconds", flush=True)
 
-        results.append((name, precision, recall, elapsed))
+
+        results.append((
+            name,
+            precision, precision_low, precision_high,
+            recall, recall_low, recall_high,
+            elapsed,
+            ))
 
     print("\n=== TRIAL RESULTS ON DEV ===")
-    print(f"{'Model':<24} {'Pr@k':>10} {'Recall@k':>10} {'Seconds':>10}")
-    for name, precision, recall, elapsed in results:
-        print(f"{name:<24} {precision:>10.6f} "
-              f"{recall:>10.6f} {elapsed:>10.1f}")
 
+    for (
+        name,
+        precision, precision_low, precision_high,
+        recall, recall_low, recall_high,
+        elapsed,
+    ) in results:
+        print(
+            f"{name}: "
+            f"Pr@k={precision:.6f} "
+            f"[{precision_low:.6f}, {precision_high:.6f}], "
+            f"Recall@k={recall:.6f} "
+            f"[{recall_low:.6f}, {recall_high:.6f}], "
+            f"Seconds={elapsed:.1f}"
+        )
 
 if __name__ == "__main__":
     main()
