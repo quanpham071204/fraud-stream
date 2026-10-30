@@ -1,13 +1,12 @@
 import argparse
-import time
 
 from river import tree
 
 from fraudstream.datasets import CONFIGS, load_paysim
 from fraudstream.labels import (
     add_protocol_labels,
-    protocol_splits,
     protocol_delay,
+    protocol_splits,
     segment,
 )
 from fraudstream.evaluation import (
@@ -21,7 +20,11 @@ from fraudstream.evaluation import (
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--fraction", type=float, default=0.1)
-    parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--seed", type=int, default=42, help="HAT seed")
+    parser.add_argument("--label-seed", type=int, default=0,
+                        help="seed of the delayed labels, kept fixed across model seeds")
+    parser.add_argument("--track-memory", action="store_true",
+                        help="record peak memory (tracemalloc, slower)")
     args = parser.parse_args()
 
     if not 0 < args.fraction <= 1:
@@ -40,12 +43,11 @@ def main():
 
     df = df.iloc[:n].copy()
 
-    # Generate one shared set of delayed labels for all three models.
+# D is calculated on the selected, preprocessed stream.
     delay = protocol_delay(df)
-    df = add_protocol_labels(df, delay, seed=args.seed)
+    # Keep label randomness fixed across model seeds.
+    df = add_protocol_labels(df, delay, seed=args.label_seed)
     splits = protocol_splits(df)
-
-    print(f"Confirmation delay D: {delay}")
 
     # In the current code, the prefix covers 0–50%, including tuning and dev.
     prefix = segment(df, splits, "prefix")
@@ -54,6 +56,8 @@ def main():
     if prefix.empty or dev.empty:
         raise ValueError("Insufficient data for the prefix/dev segments")
 
+    # Preserve the existing rate definition. Verify the intended reference
+    # segment against labels.py and the protocol before changing it.
     prefix_rate = float(prefix["TX_FRAUD"].mean())
 
     print(f"Transactions after preprocessing: {total:,}")
@@ -65,7 +69,8 @@ def main():
     print(f"Dev transactions: {len(dev):,}")
     print(f"Prefix fraud rate: {prefix_rate:.6%}")
     print(f"Features: {features}")
-    print(f"Seed: {args.seed}", flush=True)
+    print(f"D: {delay}")
+    print(f"Seed: {args.seed} (labels: {args.label_seed})", flush=True)
 
     variants = [
         ("HAT_info_gain_nba", "info_gain", "nba"),
@@ -82,14 +87,15 @@ def main():
         model = tree.HoeffdingAdaptiveTreeClassifier(
             split_criterion=criterion,
             leaf_prediction=leaf,
+            # River's default 0.99 never splits a leaf that is over 99% one
+            # class, i.e. almost every leaf at PaySim's fraud rate.
+            max_share_to_split=1.0,
             seed=args.seed,
         )
 
-        start = time.perf_counter()
-
         # Process the 0–50% prefix continuously, learning only when labels arrive.
         # Leave the suffix unused.
-        records = prequential(prefix, model, features)
+        records = prequential(prefix, model, features, track_memory=args.track_memory)
 
         # Evaluate only the predictions made during the dev segment.
         dev_records = segment(records, splits, "dev")
@@ -100,20 +106,36 @@ def main():
             drop_partial=True,
         )
 
+        if chunks.empty:
+            raise ValueError(
+                "No dev chunks remain after filtering; increase --fraction."
+            )
+        if len(chunks) < 10:
+            print(
+                f"Warning: only {len(chunks)} dev chunks; "
+                "bootstrap CI may be unreliable.",
+                flush=True,
+            )
+
         # Use the same chunks for metrics and score diagnostics.
         for chunk_start, group in iter_chunks(
             dev_records, cfg.chunk, drop_partial=True
         ):
             chunks.loc[chunk_start, "score_nunique"] = group["score"].nunique()
 
-        precision, precision_low, precision_high = block_bootstrap_ci(
+        _, precision_low, precision_high = block_bootstrap_ci(
             chunks["precision"], seed=args.seed
         )
-        recall, recall_low, recall_high = block_bootstrap_ci(
+        _, recall_low, recall_high = block_bootstrap_ci(
             chunks["recall"], seed=args.seed
         )
 
-        elapsed = time.perf_counter() - start
+        # Report the arithmetic mean explicitly, independently of the CI helper.
+        precision = float(chunks["precision"].mean())
+        recall = float(chunks["recall"].mean())
+        # Scoring + learning time recorded by the evaluation loop.
+        elapsed = records.attrs["elapsed_s"]
+        dev_scores = dev_records["score"].nunique()
 
         print(chunks.to_string())
         print(f"Mean dev Pr@k:     {precision:.6f}")
@@ -123,6 +145,9 @@ def main():
         print(f"Labels learned:    {records.attrs['labels_learned']:,}")
         print(f"Fraud labels:      "
               f"{records.attrs['fraud_labels_learned']:,}")
+        print(f"Distinct scores:   {dev_scores:,} (max tied at k: {int(chunks['tied'].max())})")
+        if args.track_memory:
+            print(f"Peak memory:       {records.attrs['peak_memory_mb']:.1f} MB")
         print(f"Elapsed time:      {elapsed:.1f} seconds", flush=True)
 
 

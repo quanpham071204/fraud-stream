@@ -15,6 +15,9 @@ at the first transaction passed in; a short last chunk is dropped):
 - AUC-PR per window with at least 30 frauds, block-bootstrap CI;
 - precision, recall, F1 at a threshold set from the previous chunk;
 - cost: latency p50/p95/p99, total update time, throughput, peak memory.
+Paired comparison of two models on the same chunks: mean difference with
+block-bootstrap CI, Wilcoxon signed-rank test (Holm across comparisons)
+and non-inferiority against a margin delta.
 Accuracy and ROC-AUC are not reported.
 """
 
@@ -218,14 +221,20 @@ def threshold_metrics(records: pd.DataFrame, chunk: pd.Timedelta,
         if prev is not None:
             k_prev = alert_budget(prefix_fraud_rate, len(prev), alpha)
             thr = np.quantile(prev["score"], 1 - k_prev / len(prev))
-            alert = g["score"] > thr
+            # Scores equal to the threshold alert with the probability that
+            # gives k_prev alerts on the previous chunk (random tie-break).
+            prev_above = int((prev["score"] > thr).sum())
+            prev_at = int((prev["score"] == thr).sum())
+            q = min(1.0, max(0.0, (k_prev - prev_above) / prev_at)) if prev_at else 0.0
+            weight = (g["score"] > thr) + q * (g["score"] == thr)
             y = g[LABEL_COL] == 1
-            tp = int((alert & y).sum())
-            precision = tp / alert.sum() if alert.sum() else 0.0
+            alerts = float(weight.sum())
+            tp = float(weight[y].sum())
+            precision = tp / alerts if alerts else 0.0
             recall = tp / y.sum() if y.sum() else np.nan
             f1 = (2 * precision * recall / (precision + recall)
                   if recall == recall and precision + recall > 0 else 0.0)
-            rows[start] = {"threshold": thr, "alerts": int(alert.sum()),
+            rows[start] = {"threshold": thr, "alerts": alerts,
                            "precision": precision, "recall": recall, "f1": f1}
         prev = g
     return pd.DataFrame.from_dict(rows, orient="index")
@@ -319,3 +328,37 @@ def summarize(records: pd.DataFrame, chunk: pd.Timedelta, prefix_fraud_rate: flo
     out.update({k: records.attrs.get(k) for k in
                 ["labels_learned", "fraud_labels_learned", "noisy_labels_learned"]})
     return out
+
+
+def holm(pvalues) -> np.ndarray:
+    """Holm-Bonferroni adjusted p-values, in the input order."""
+    p = np.asarray(pvalues, dtype=float)
+    m = len(p)
+    order = np.argsort(p)
+    adjusted = np.empty(m)
+    running = 0.0
+    for rank, i in enumerate(order):
+        running = max(running, min(1.0, (m - rank) * p[i]))
+        adjusted[i] = running
+    return adjusted
+
+
+def paired_comparison(a: pd.Series, b: pd.Series, margin: float, **ci_kwargs) -> dict:
+    """Compare two models on the same chunks (protocol, Section 5).
+
+    a, b: per-chunk metric (e.g. Pr@k) indexed by chunk start, higher is
+    better; a is the candidate (online), b the reference (batch).
+    Returns the mean difference a - b with its block-bootstrap CI, the
+    two-sided Wilcoxon signed-rank p-value over chunks, and whether a is
+    non-inferior to b: the lower CI bound of a - b is above -margin.
+    Apply holm() to the p-values of all comparisons in a table.
+    """
+    from scipy.stats import wilcoxon
+
+    pair = pd.concat({"a": a, "b": b}, axis=1, join="inner").dropna()
+    diff = pair["a"] - pair["b"]
+    mean, lo, hi = block_bootstrap_ci(diff, **ci_kwargs)
+    p = float(wilcoxon(diff).pvalue) if (diff != 0).any() else 1.0
+    return {"n_chunks": len(diff), "mean_diff": mean, "ci_low": lo, "ci_high": hi,
+            "p_wilcoxon": p, "non_inferior": bool(lo > -margin),
+            "ci_reliable": len(diff) >= MIN_CI_CHUNKS}
