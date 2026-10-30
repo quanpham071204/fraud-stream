@@ -86,6 +86,9 @@ def main():
         model = tree.HoeffdingAdaptiveTreeClassifier(
             split_criterion=criterion,
             leaf_prediction=leaf,
+            # River's default 0.99 never splits a leaf that is over 99% one
+            # class, i.e. almost every leaf at PaySim's fraud rate.
+            max_share_to_split=1.0,
             seed=args.seed,
         )
 
