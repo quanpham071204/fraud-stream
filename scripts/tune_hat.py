@@ -1,7 +1,7 @@
 """Tune three HAT variants on dev using the project's delayed-label loop.
 
 Run from the repository root after: python -m pip install -e . optuna
-Example: python scripts/tune_hat.py --trials 30 --fraction 1 --seed 42
+Example: python scripts/tune_hat.py --trials 30 --fraction 1 --seed 42 --label-seed 0
 
 Search ranges below are proposed defaults, not protocol requirements.
 Every trial learns continuously over prefix (0-50%), scores dev (20-50%),
@@ -25,7 +25,6 @@ import inspect
 import json
 import math
 import platform
-import time
 from pathlib import Path
 
 import numpy as np
@@ -79,6 +78,7 @@ def model_params(trial, variant, seed):
         "split_criterion": criterion,
         "leaf_prediction": leaf,
         "seed": seed,
+        "max_share_to_split": 1.0,  # Fixed for all variants, including default trials.
         "grace_period": trial.suggest_categorical(
             "grace_period", SEARCH_SPACE["grace_period"]),
         "delta": trial.suggest_float("delta", *SEARCH_SPACE["delta"], log=True),
@@ -95,11 +95,19 @@ def make_objective(prefix, features, splits, chunk, rate, args, variant, folder)
         params = model_params(trial, variant, args.seed)
         params["memory_estimate_period"] = len(prefix) + 1
         trial.set_user_attr("model_params", params)
+        trial.set_user_attr("label_seed", args.label_seed)
         print(f"\n{variant}: trial {trial.number}, params={params}", flush=True)
         model = tree.HoeffdingAdaptiveTreeClassifier(**params)
-        start = time.perf_counter()
-        records = prequential(prefix, model, features)
-        elapsed = time.perf_counter() - start
+        records = prequential(prefix, model, features, track_memory=args.track_memory)
+        elapsed = float(records.attrs["elapsed_s"])
+        trial.set_user_attr("elapsed_s", elapsed)
+        trial.set_user_attr("n_leaves", int(model.n_leaves))
+        trial.set_user_attr("height", int(model.height))
+        trial.set_user_attr("peak_memory_mb", records.attrs.get("peak_memory_mb"))
+        trial.set_user_attr("slow_trial", elapsed >= args.slow_trial_seconds)
+        trial.set_user_attr("runtime_note", (
+            f"Loop exceeded configured {args.slow_trial_seconds:g}s flag; inspect runtime."
+            if elapsed >= args.slow_trial_seconds else ""))
         dev_records = segment(records, splits, "dev")
         chunks = precision_recall_at_k(
             dev_records, chunk, rate, alpha=args.alpha, drop_partial=True)
@@ -117,7 +125,7 @@ def make_objective(prefix, features, splits, chunk, rate, args, variant, folder)
             reliable = len(valid) >= MIN_CI_CHUNKS
             # Do not publish bootstrap bounds from too few chunks.
             if reliable:
-                mean, low, high = block_bootstrap_ci(valid, seed=args.seed)
+                mean, low, high = block_bootstrap_ci(valid, seed=0)
             else:
                 mean, low, high = valid.mean(), float("nan"), float("nan")
             trial.set_user_attr(metric + "_ci_reliable", reliable)
@@ -171,11 +179,17 @@ def main():
     parser.add_argument("--data", type=Path, default=Path("data/paysim.csv"))
     parser.add_argument("--fraction", type=float, default=1.0)
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--label-seed", type=int, default=0,
+                        help="Fixed delayed-label seed, independent of the HAT seed")
+    parser.add_argument("--track-memory", action="store_true",
+                        help="Record Python peak memory with tracemalloc (slower)")
+    parser.add_argument("--slow-trial-seconds", type=float, default=3600,
+                        help="Flag long trials for review without stopping them")
     parser.add_argument("--trials", type=int, default=30,
                         help="Target COMPLETE trials per variant, including saved trials")
     parser.add_argument("--variant", choices=["all", *VARIANTS], default="all")
     parser.add_argument("--alpha", type=float, default=1.0)
-    parser.add_argument("--output", type=Path, default=Path("results/hat_optuna"))
+    parser.add_argument("--output", type=Path, default=Path("results/hat_optuna_v4"))
     args = parser.parse_args()
     if not hasattr(evaluation, "expected_hits_at_k"):
         parser.error("Update fraudstream.evaluation to the tie-aware version first")
@@ -183,6 +197,8 @@ def main():
         parser.error("--fraction must be in (0, 1]")
     if args.trials < 1:
         parser.error("--trials must be positive")
+    if not math.isfinite(args.slow_trial_seconds) or args.slow_trial_seconds <= 0:
+        parser.error("--slow-trial-seconds must be finite and positive")
     if not math.isfinite(args.alpha) or args.alpha <= 0:
         parser.error("--alpha must be finite and positive")
 
@@ -194,7 +210,7 @@ def main():
         parser.error("Too few transactions after preprocessing/selection")
     df = df.iloc[:n].copy()
     delay = protocol_delay(df)
-    df = add_protocol_labels(df, delay, seed=args.seed)
+    df = add_protocol_labels(df, delay, seed=args.label_seed)
     splits = protocol_splits(df)
     prefix = segment(df, splits, "prefix").copy()
     dev = segment(prefix, splits, "dev")
@@ -226,6 +242,11 @@ def main():
         "t0": str(splits.t0), "end": str(splits.end),
         "delay": str(delay), "chunk": str(chunk), "n_dev_chunks": n_chunks,
         "prefix_fraud_rate": rate, "seed": args.seed,
+        "label_seed": args.label_seed,
+        "sampler_seed": 42, "bootstrap_seed": 0,
+        "max_share_to_split": 1.0,
+        "track_memory": args.track_memory,
+        "slow_trial_seconds": args.slow_trial_seconds,
         "memory_estimate_period": len(prefix) + 1,
         "memory_workaround": "defer periodic memory checks beyond prefix; no periodic cap enforcement",
         "fraction": args.fraction, "alpha": args.alpha, "features": list(features),
@@ -247,7 +268,7 @@ def main():
     else:
         write_json(meta_path, metadata)
     print(f"Rows selected: {n:,}/{total:,}; prefix: {len(prefix):,}; D={delay}; "
-          f"dev chunks={n_chunks}; seed={args.seed}", flush=True)
+          f"dev chunks={n_chunks}; HAT seed={args.seed}; label seed={args.label_seed}", flush=True)
     print(f"River workaround: memory_estimate_period={len(prefix) + 1}; "
           "periodic memory checks deferred beyond prefix. Monitor RAM usage.", flush=True)
 
@@ -257,9 +278,9 @@ def main():
         folder.mkdir(parents=True, exist_ok=True)
         storage = "sqlite:///" + (folder / "study.sqlite3").resolve().as_posix()
         study = optuna.create_study(
-            study_name=f"HAT_{variant}_{VARIANTS[variant][1]}_ties_v3",
+            study_name=f"HAT_{variant}_{VARIANTS[variant][1]}_v4",
             storage=storage, load_if_exists=True, direction="maximize",
-            sampler=optuna.samplers.TPESampler(seed=args.seed),
+            sampler=optuna.samplers.TPESampler(seed=42),
             pruner=optuna.pruners.NopPruner(),
         )
         if not study.trials:
@@ -292,7 +313,9 @@ def main():
                          **{key: best["metrics"].get(key) for key in (
                              "precision", "precision_ci_low", "precision_ci_high",
                              "recall", "recall_ci_low", "recall_ci_high", "elapsed_s",
-                             "ci_reliable", "tied_at_k", "score_nunique")},
+                             "ci_reliable", "tied_at_k", "score_nunique",
+                             "n_leaves", "height", "label_seed", "peak_memory_mb",
+                             "slow_trial", "runtime_note")},
                          **best["model_params"]})
     if rows:
         summary = pd.DataFrame(rows)
