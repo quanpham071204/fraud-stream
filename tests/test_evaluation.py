@@ -7,6 +7,8 @@ from fraudstream.evaluation import (
     alert_budget,
     block_bootstrap_ci,
     expected_hits_at_k,
+    holm,
+    paired_comparison,
     precision_recall_at_k,
     prequential,
     summarize,
@@ -184,3 +186,28 @@ def test_few_chunks_ci_warns_and_is_flagged():
         block_bootstrap_ci([0.13, 0.0, 0.11, 0.0])
     rec = prequential(make_stream(n_days=4), model(), ["TX_AMOUNT"])
     assert summarize(rec, DAY, prefix_fraud_rate=0.02)["ci_reliable"] is False
+
+
+def test_holm_matches_hand_computation():
+    # sorted 0.01, 0.02, 0.04 -> 3*0.01, 2*0.02, max(0.04, 0.04)
+    assert np.allclose(holm([0.04, 0.01, 0.02]), [0.04, 0.03, 0.04])
+
+
+def test_paired_comparison_non_inferiority():
+    rng = np.random.default_rng(1)
+    idx = pd.date_range("2026-01-01", periods=30, freq="D")
+    batch = pd.Series(rng.uniform(0.2, 0.4, 30), index=idx)
+    close = batch - 0.01 + rng.normal(0, 0.005, 30)
+    worse = batch - 0.10 + rng.normal(0, 0.005, 30)
+    assert paired_comparison(close, batch, margin=0.05)["non_inferior"]
+    out = paired_comparison(worse, batch, margin=0.05)
+    assert not out["non_inferior"] and out["p_wilcoxon"] < 0.01
+
+
+def test_threshold_ties_alert_in_expectation():
+    # Day 0: all scores tied, k = 1 of 4 -> each tied score alerts with q = 1/4.
+    rec = records(scores=[0.0] * 8, labels=[0, 0, 0, 1, 1, 0, 0, 0],
+                  days=[0, 0, 0, 0, 1, 1, 1, 1])
+    row = threshold_metrics(rec, DAY, prefix_fraud_rate=0.25, drop_partial=False).iloc[0]
+    assert row["alerts"] == pytest.approx(1.0)
+    assert row["precision"] == pytest.approx(0.25) and row["recall"] == pytest.approx(0.25)
