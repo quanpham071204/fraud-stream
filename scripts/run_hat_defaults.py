@@ -1,11 +1,11 @@
 import argparse
-import time
 
 from river import tree
 
 from fraudstream.datasets import CONFIGS, load_paysim
 from fraudstream.labels import (
     add_protocol_labels,
+    protocol_delay,
     protocol_splits,
     segment,
 )
@@ -18,7 +18,11 @@ from fraudstream.evaluation import (
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--fraction", type=float, default=0.1)
-    parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--seed", type=int, default=42, help="HAT seed")
+    parser.add_argument("--label-seed", type=int, default=0,
+                        help="seed of the delayed labels, kept fixed across model seeds")
+    parser.add_argument("--track-memory", action="store_true",
+                        help="record peak memory (tracemalloc, slower)")
     args = parser.parse_args()
 
     if not 0 < args.fraction <= 1:
@@ -37,8 +41,13 @@ def main():
 
     df = df.iloc[:n].copy()
 
-    # Generate one shared set of delayed labels for all three models.
-    df = add_protocol_labels(df, cfg.delay, seed=args.seed)
+    # D = 0.12 x prefix length of the data actually used (after trimming
+    # and the --fraction cut), not the untrimmed default in CONFIGS.
+    delay = protocol_delay(df)
+
+    # One shared set of delayed labels for all three models. Its seed is
+    # separate from the model seed so seeds only vary the model.
+    df = add_protocol_labels(df, delay, seed=args.label_seed)
     splits = protocol_splits(df)
 
     # In the current code, the prefix covers 0–50%, including tuning and dev.
@@ -59,7 +68,8 @@ def main():
     print(f"Dev transactions: {len(dev):,}")
     print(f"Prefix fraud rate: {prefix_rate:.6%}")
     print(f"Features: {features}")
-    print(f"Seed: {args.seed}", flush=True)
+    print(f"D: {delay}")
+    print(f"Seed: {args.seed} (labels: {args.label_seed})", flush=True)
 
     variants = [
         ("HAT_info_gain_nba", "info_gain", "nba"),
@@ -79,11 +89,9 @@ def main():
             seed=args.seed,
         )
 
-        start = time.perf_counter()
-
         # Process the 0–50% prefix continuously, learning only when labels arrive.
         # Leave the suffix unused.
-        records = prequential(prefix, model, features)
+        records = prequential(prefix, model, features, track_memory=args.track_memory)
 
         # Evaluate only the predictions made during the dev segment.
         dev_records = segment(records, splits, "dev")
@@ -95,7 +103,9 @@ def main():
 
         precision = float(chunks["precision"].mean())
         recall = float(chunks["recall"].mean())
-        elapsed = time.perf_counter() - start
+        # Scoring + learning time of the loop, as in the protocol cost table.
+        elapsed = records.attrs["elapsed_s"]
+        dev_scores = dev_records["score"].nunique()
 
         print(chunks.to_string())
         print(f"Mean dev Pr@k:     {precision:.6f}")
@@ -103,6 +113,9 @@ def main():
         print(f"Labels learned:    {records.attrs['labels_learned']:,}")
         print(f"Fraud labels:      "
               f"{records.attrs['fraud_labels_learned']:,}")
+        print(f"Distinct scores:   {dev_scores:,} (max tied at k: {int(chunks['tied'].max())})")
+        if args.track_memory:
+            print(f"Peak memory:       {records.attrs['peak_memory_mb']:.1f} MB")
         print(f"Elapsed time:      {elapsed:.1f} seconds", flush=True)
 
         results.append((name, precision, recall, elapsed))
