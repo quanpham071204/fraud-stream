@@ -21,6 +21,8 @@ def main():
     parser.add_argument("--seed", type=int, default=42, help="HAT seed")
     parser.add_argument("--label-seed", type=int, default=0,
                         help="seed of the delayed labels, kept fixed across model seeds")
+    parser.add_argument("--max-share-to-split", type=float, default=0.99,
+                        help="River HAT: only split leaves whose majority share is below this")
     parser.add_argument("--track-memory", action="store_true",
                         help="record peak memory (tracemalloc, slower)")
     args = parser.parse_args()
@@ -87,8 +89,10 @@ def main():
             split_criterion=criterion,
             leaf_prediction=leaf,
             # River's default 0.99 never splits a leaf that is over 99% one
-            # class, i.e. almost every leaf at PaySim's fraud rate.
-            max_share_to_split=1.0,
+            # class, so at PaySim's fraud rate the tree stays one naive Bayes
+            # leaf. On PaySim dev that leaf ranked far better (Pr@k ~0.05)
+            # than trees allowed to split (1.0: ~0.002), so it is a flag.
+            max_share_to_split=args.max_share_to_split,
             seed=args.seed,
         )
 
@@ -116,6 +120,7 @@ def main():
         print(f"Labels learned:    {records.attrs['labels_learned']:,}")
         print(f"Fraud labels:      "
               f"{records.attrs['fraud_labels_learned']:,}")
+        print(f"Tree:              {model.n_leaves} leaves, height {model.height}")
         print(f"Distinct scores:   {dev_scores:,} (max tied at k: {int(chunks['tied'].max())})")
         if args.track_memory:
             print(f"Peak memory:       {records.attrs['peak_memory_mb']:.1f} MB")
