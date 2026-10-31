@@ -13,7 +13,7 @@ from __future__ import annotations
 import argparse
 import itertools
 import os
-from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, as_completed
 
 import pandas as pd
 from river import naive_bayes, tree
@@ -50,7 +50,10 @@ def configs(seeds):
 def make_model(params, seed):
     if params is None:
         return naive_bayes.GaussianNB()
-    return tree.HoeffdingAdaptiveTreeClassifier(**params, seed=seed)
+    # River 0.26 divides by zero in its periodic memory estimate once the
+    # tree has many unsplit leaves; skip that check (no size cap is hit
+    # on PaySim with 3 features).
+    return tree.HoeffdingAdaptiveTreeClassifier(**params, seed=seed, memory_estimate_period=10**9)
 
 
 _DATA = {}
@@ -102,11 +105,17 @@ def main():
     args = p.parse_args()
 
     jobs = list(configs(range(args.seeds)))
+    os.makedirs(os.path.dirname(args.out) or ".", exist_ok=True)
+    done = set()
+    if os.path.exists(args.out):  # resume: skip runs already written
+        prev = pd.read_csv(args.out)
+        done = set(zip(prev["config"], prev["seed"]))
+    jobs = [j for j in jobs if (j[0], j[2]) not in done]
     print(f"{len(jobs)} runs on {args.workers} workers", flush=True)
     with ProcessPoolExecutor(args.workers, initializer=init, initargs=(args.data,)) as ex:
-        rows = [r for rs in ex.map(run, jobs) for r in rs]
-    os.makedirs(os.path.dirname(args.out) or ".", exist_ok=True)
-    pd.DataFrame(rows).to_csv(args.out, index=False)
+        for fut in as_completed([ex.submit(run, j) for j in jobs]):
+            rows = pd.DataFrame(fut.result())
+            rows.to_csv(args.out, mode="a", index=False, header=not os.path.exists(args.out))
     print(f"wrote {args.out}")
 
 
