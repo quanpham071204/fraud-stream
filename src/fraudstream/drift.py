@@ -22,9 +22,12 @@ error of a fraud is almost always 1 and cannot change when frauds drift.
 The class of an instance is the observed label the tree learns from, so
 unreported frauds count as genuine, as in the protocol.
 
-Use max_share_to_split=1.0 (also for the plain HAT baseline): River's
-default 0.99 never tries to split a leaf that is over 99% one class, so
-at PaySim's fraud rate the tree stays a single leaf.
+max_share_to_split: River's default 0.99 never tries to split a leaf that
+is over 99% one class, so at PaySim's fraud rate the tree stays a single
+(naive Bayes) leaf and per-node drift detection never comes into play.
+With 1.0 the tree splits, but on PaySim dev (3 features) the split trees
+ranked frauds at the base rate while the single leaf did far better, so
+compare both settings rather than fixing one.
 
 Status (prototype): on a synthetic stream where only the fraud pattern
 changes, PerClassHAT starts alternate trees after the drift (3-4 per run,

@@ -49,8 +49,9 @@ def test_per_class_hat_is_a_drop_in_hat():
 
 
 def test_river_hat_does_not_split_under_heavy_imbalance():
-    """Why max_share_to_split must be raised for fraud data: with the
-    default 0.99 a leaf with over 99% genuine never tries to split."""
+    """With the default max_share_to_split=0.99 a leaf with over 99%
+    genuine never tries to split, so the tree (and its per-node drift
+    detectors) stays a single leaf at fraud-like class ratios."""
     rng = np.random.default_rng(0)
     data = [(int(f), rng.normal(2.5 if f else 0, 0.7), rng.normal())
             for f in rng.random(30_000) < 0.003]  # about PaySim's fraud rate
