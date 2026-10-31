@@ -4,7 +4,7 @@ Setup: PaySim TRANSFER/CASH_OUT, tail trimmed, 2,621,525 rows, features TX_AMOUN
 Protocol labels: D = 28 h, label seed 0. Prequential over the whole stream, k = prefix fraud rate x chunk size.
 Dev = 20-50% (4 daily chunks, fraud rate 0.14%), suffix = 50-100% (8 daily chunks, 0.17%).
 HAT: 5 seeds (0-4), River 0.26.1. GaussianNB has no randomness (1 run).
-Script: `scripts/compare_hat_paysim.py` (branch `quan/hat-script-fixes`). Raw results: `paysim_hat_vs_nb_2026-10-31.csv`.
+Script: `scripts/compare_hat_paysim.py` (branch `quan/hat-script-fixes`). Raw results (CSV) are not committed (repo keeps results out of git); rerun the script or ask Quân for the file.
 
 ## Suffix, daily chunks (main result)
 
