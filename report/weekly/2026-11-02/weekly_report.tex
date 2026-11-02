@@ -62,7 +62,7 @@ Comparison run (31 Oct) &
 Per-class drift (PR \#4, draft) &
 \texttt{PerClassHAT}: one ADWIN per class at each node, error $1-\hat p(\text{true class})$, class-balanced node error for drift acceptance, leaf weighting and subtree swap (\S2.3, \S3.4). \\
 6-hour sensitivity (PR \#5) &
-\texttt{sensitivity\_chunks} in the dataset config, per-chunk lift and an informativeness filter, day-long bootstrap blocks, $\delta$ by protocol Eq.~(1), \texttt{sensitivity\_report.py} (\S2.2, \S3.3). \\
+\texttt{sensitivity\_chunks} in the dataset config, per-chunk lift and an informativeness filter, bootstrap over whole days, $\delta$ by protocol Eq.~(1), \texttt{sensitivity\_report.py} (\S2.2, \S3.3). \\
 Tests & 29 $\rightarrow$ 42 unit tests, all passing (Fig.~\ref{fig:log}). \\
 \bottomrule
 \end{tabularx}
@@ -96,7 +96,7 @@ $\pi_c\le 0.5$. Otherwise Pr@$k$ is either coarse ($k_c=1$ gives only 0 or 1) or
 \subsection*{2.3 Non-inferiority, bootstrap and the HAT drift mechanism}
 H1 holds if the lower 95\% bound of $\Delta=\text{Pr@}k(\text{online})-\text{Pr@}k(\text{batch})$ on the suffix exceeds $-\delta$, with
 $\delta=0.5\,M_1$, $M_1=\mathrm{LB}_{95}[\text{Pr@}k(\text{batch})-\text{Pr@}k(\text{static})]$ on dev, and fallback $\delta=0.10\,\text{Pr@}k(\text{batch})$ if $M_1\le0$.
-Confidence intervals use a moving-block bootstrap over chunks (block length $n^{1/3}$, or one day of chunks for sub-day chunks so each block keeps the daily cycle),
+Confidence intervals use a moving-block bootstrap over chunks (block length $n^{1/3}$; for sub-day chunks whole days are resampled, because after the informative filter a day holds 2--4 chunks),
 supported by Wilcoxon signed-rank tests with Holm correction.
 HAT splits a leaf once the Hoeffding bound $\epsilon=\sqrt{R^2\ln(1/\delta_{\text{split}})/(2n)}$ separates the two best splits.
 River only tries a split if the majority class is below \texttt{max\_share\_to\_split} (default 0.99), so at a 0.2\% fraud rate the tree can stay a single leaf.
@@ -162,7 +162,7 @@ gini and hellinger differences are not significant ($p_{\text{Holm}}=0.078$; inf
 \small
 PaySim keeps generating fraud at night while genuine traffic almost stops. As a result, every 03:00--09:00 chunk has 46--106 transactions, 64--100\% of them fraud, with $k=1$.
 Without the filter, the mean 6-hour Pr@$k$ is 0.24--0.30 for every model, random scores included. After removing 7 night chunks and 3 tail chunks
-(23 of 33 suffix chunks remain):
+(23 of 33 suffix chunks remain). The CIs resample whole days, so both chunk lengths rest on the same 8 suffix days and all CIs below are flagged unreliable:
 
 \smallskip
 {\footnotesize\setlength{\tabcolsep}{3pt}
@@ -173,12 +173,12 @@ Chunk & Candidate vs NB & Metric & $\Delta$ [95\% CI] & $p_{\text{Holm}}$\\
 1 day & HAT gini & Pr@$k$ & $-0.024$ [$-0.035,-0.020$] & 0.078\\
 1 day & HAT hellinger & Pr@$k$ & $-0.032$ [$-0.062,-0.007$] & 0.078\\
 1 day & HAT info-gain & Pr@$k$ & $-0.044$ [$-0.069,-0.028$] & 0.023\\
-6 h & HAT gini & Pr@$k$ & $+0.020$ [$-0.004,+0.044$] & 0.53\\
+6 h & HAT gini & Pr@$k$ & $+0.020$ [$-0.005,+0.043$] & 0.53\\
 6 h & HAT hellinger & Pr@$k$ & $-0.008$ [$-0.015,+0.001$] & 0.54\\
-6 h & HAT info-gain & Pr@$k$ & $-0.024$ [$-0.042,-0.009$] & 0.010\\
-6 h & HAT gini & lift & $+7.3$ [$-0.4,+14.2$] & 0.38\\
-6 h & HAT hellinger & lift & $-1.9$ [$-4.0,+0.7$] & 0.46\\
-6 h & HAT info-gain & lift & $-7.1$ [$-12.4,-2.8$] & 0.010\\
+6 h & HAT info-gain & Pr@$k$ & $-0.024$ [$-0.041,-0.008$] & 0.010\\
+6 h & HAT gini & lift & $+7.3$ [$-0.5,+13.7$] & 0.38\\
+6 h & HAT hellinger & lift & $-1.9$ [$-4.2,+0.8$] & 0.46\\
+6 h & HAT info-gain & lift & $-7.1$ [$-12.1,-1.9$] & 0.010\\
 \bottomrule
 \end{tabular}}
 \captionof{table}{Paired comparisons on the suffix (seed-averaged chunks).}

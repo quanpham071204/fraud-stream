@@ -32,8 +32,9 @@ has ~70 transactions, nearly all fraud), so per chunk:
   coarse noise (k = 1 at night, 2-5 in the trimmed tail) or reached by
   any ranking (all-fraud chunk);
 - lift = Pr@k / chunk fraud rate (1 = random) puts chunks on one scale.
-compare_at_chunk() runs the paired comparison on informative chunks with
-bootstrap blocks of one day, so a block keeps the daily cycle.
+compare_at_chunk() runs the paired comparison on informative chunks and
+bootstraps whole days (day_groups), so a block keeps the daily cycle even
+though dropped chunks leave 2-4 chunks per day.
 """
 
 from __future__ import annotations
@@ -290,42 +291,68 @@ def windowed_pr_auc(records: pd.DataFrame, chunk: pd.Timedelta,
 MIN_CI_CHUNKS = 10
 
 
-def day_block_len(chunk: pd.Timedelta) -> int | None:
-    """Bootstrap block length covering one day of sub-day chunks (4 for 6 h),
-    so each block keeps the daily cycle. None (the n ** (1/3) default) for
-    chunks of a day or longer."""
-    if chunk >= pd.Timedelta(days=1):
-        return None
-    return max(1, round(pd.Timedelta(days=1) / chunk))
+def day_groups(index, origin: pd.Timestamp | None = None) -> np.ndarray:
+    """Day number of each chunk start, counted from `origin` (default: the
+    first start). Used to bootstrap sub-day chunks by whole days: after
+    non-informative chunks are dropped a day can hold 2, 3 or 4 chunks, so
+    a fixed number of consecutive chunks would not be one day."""
+    t = pd.to_datetime(pd.Index(index))
+    origin = t.min() if origin is None else pd.Timestamp(origin)
+    return np.asarray((t - origin) // pd.Timedelta(days=1), dtype=int)
 
 
 def block_bootstrap_ci(values, block_len: int | None = None, n_boot: int = 2000,
-                       level: float = 0.95, seed: int = 0) -> tuple[float, float, float]:
+                       level: float = 0.95, seed: int = 0,
+                       groups=None) -> tuple[float, float, float]:
     """Mean and moving-block bootstrap CI of a series of per-chunk values.
 
     Blocks of consecutive chunks keep their time dependence. For a paired
     comparison pass the per-chunk differences (online - batch).
     block_len defaults to round(n ** (1/3)).
 
+    groups (optional, aligned with values, non-decreasing, e.g. day_groups):
+    resample whole groups instead of single chunks. A block is then
+    block_len consecutive groups (default round(n_groups ** (1/3))), and
+    each resample's mean is over all chunks in its groups. Days missing
+    from `groups` (no chunk left) are simply not drawn. Reliability then
+    depends on the number of groups, not chunks: 23 six-hour chunks over 8
+    days are 8 resampling units.
+
     With fewer than MIN_CI_CHUNKS values there are too few distinct block
     resamples for a meaningful interval (4 chunks with blocks of 2 give
     only 3 blocks), so a warning is raised and the CI should not be
     reported; summarize() marks it with ci_reliable = False.
     """
-    x = np.asarray(pd.Series(values).dropna(), dtype=float)
+    v = pd.Series(np.asarray(values, dtype=float))
+    g = None if groups is None else pd.Series(np.asarray(groups))
+    keep = v.notna().to_numpy()
+    x = v.to_numpy()[keep]
     n = len(x)
     if n == 0:
         return (np.nan, np.nan, np.nan)
-    if n < MIN_CI_CHUNKS:
-        warnings.warn(f"bootstrap CI from only {n} chunks is not reliable "
-                      f"(need {MIN_CI_CHUNKS})", stacklevel=2)
-    b = block_len or max(1, round(n ** (1 / 3)))
+    units = n if groups is None else len(pd.unique(np.asarray(groups)[keep]))
+    if units < MIN_CI_CHUNKS:
+        warnings.warn(f"bootstrap CI from only {units} resampling units (chunks or days) "
+                      f"is not reliable (need {MIN_CI_CHUNKS})", stacklevel=2)
     rng = np.random.default_rng(seed)
+    tail = (1 - level) / 2
+    if g is not None:
+        gk = g.to_numpy()[keep]
+        labels = pd.unique(gk)
+        sums = np.array([x[gk == lab].sum() for lab in labels])
+        counts = np.array([(gk == lab).sum() for lab in labels], dtype=float)
+        m = len(labels)
+        b = min(block_len or max(1, round(m ** (1 / 3))), m)
+        n_blocks = math.ceil(m / b)
+        starts = rng.integers(0, m - b + 1, size=(n_boot, n_blocks))
+        idx = (starts[:, :, None] + np.arange(b)).reshape(n_boot, -1)[:, :m]
+        means = sums[idx].sum(axis=1) / counts[idx].sum(axis=1)
+        return (float(x.mean()), float(np.quantile(means, tail)), float(np.quantile(means, 1 - tail)))
+    b = min(block_len or max(1, round(n ** (1 / 3))), n)
     n_blocks = math.ceil(n / b)
     starts = rng.integers(0, n - b + 1, size=(n_boot, n_blocks))
     idx = (starts[:, :, None] + np.arange(b)).reshape(n_boot, -1)[:, :n]
     means = x[idx].mean(axis=1)
-    tail = (1 - level) / 2
     return (float(x.mean()), float(np.quantile(means, tail)), float(np.quantile(means, 1 - tail)))
 
 
@@ -354,15 +381,20 @@ def summarize(records: pd.DataFrame, chunk: pd.Timedelta, prefix_fraud_rate: flo
     info = prk[prk["informative"]] if len(prk) else prk
     out = {"n_transactions": len(records), "fraud_rate": float(records[LABEL_COL].mean()),
            "n_chunks": len(prk), "n_informative": len(info),
-           "ci_reliable": len(prk) >= MIN_CI_CHUNKS,
+           # Sub-day CIs resample whole days, so count days, not chunks.
+           "ci_reliable": (len(prk) if chunk >= pd.Timedelta(days=1) else
+                           len(np.unique(day_groups(prk.index, records[TIME_COL].min())))
+                           if len(prk) else 0) >= MIN_CI_CHUNKS,
            "tied_at_k": int(prk["tied"].max()) if len(prk) else 0}
-    block = day_block_len(chunk)
+    sub_day = chunk < pd.Timedelta(days=1)
     for name, series in [("precision@k", prk["precision"]), ("recall@k", prk["recall"]),
                          ("lift@k", info["lift"] if len(info) else []),
                          ("pr_auc", auc["pr_auc"] if len(auc) else [])]:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")  # reported once via ci_reliable
-            mean, lo, hi = block_bootstrap_ci(series, block_len=block)
+            groups = day_groups(series.index, records[TIME_COL].min()) if (
+                sub_day and len(series)) else None
+            mean, lo, hi = block_bootstrap_ci(series, groups=groups)
         out[name], out[f"{name}_ci_low"], out[f"{name}_ci_high"] = mean, lo, hi
     for name in ["precision", "recall", "f1"]:
         out[f"threshold_{name}"] = float(thr[name].mean()) if len(thr) else float("nan")
@@ -385,7 +417,8 @@ def holm(pvalues) -> np.ndarray:
     return adjusted
 
 
-def paired_comparison(a: pd.Series, b: pd.Series, margin: float, **ci_kwargs) -> dict:
+def paired_comparison(a: pd.Series, b: pd.Series, margin: float, by_day: bool = False,
+                      origin: pd.Timestamp | None = None, **ci_kwargs) -> dict:
     """Compare two models on the same chunks (protocol, Section 5).
 
     a, b: per-chunk metric (e.g. Pr@k) indexed by chunk start, higher is
@@ -394,19 +427,26 @@ def paired_comparison(a: pd.Series, b: pd.Series, margin: float, **ci_kwargs) ->
     two-sided Wilcoxon signed-rank p-value over chunks, and whether a is
     non-inferior to b: the lower CI bound of a - b is above -margin.
     Apply holm() to the p-values of all comparisons in a table.
+    by_day: bootstrap whole days of chunks (use for sub-day chunks); days
+    are counted from `origin`, by default the first chunk start.
     """
     from scipy.stats import wilcoxon
 
-    pair = pd.concat({"a": a, "b": b}, axis=1, join="inner").dropna()
+    pair = pd.concat({"a": a, "b": b}, axis=1, join="inner").dropna().sort_index()
     diff = pair["a"] - pair["b"]
+    units = len(diff)
+    if by_day and len(diff):
+        ci_kwargs["groups"] = day_groups(diff.index, origin)
+        units = len(np.unique(ci_kwargs["groups"]))
     mean, lo, hi = block_bootstrap_ci(diff, **ci_kwargs)
     p = float(wilcoxon(diff).pvalue) if (diff != 0).any() else 1.0
-    return {"n_chunks": len(diff), "mean_diff": mean, "ci_low": lo, "ci_high": hi,
-            "p_wilcoxon": p, "non_inferior": bool(lo > -margin),
-            "ci_reliable": len(diff) >= MIN_CI_CHUNKS}
+    return {"n_chunks": len(diff), "n_units": units, "mean_diff": mean, "ci_low": lo,
+            "ci_high": hi, "p_wilcoxon": p, "non_inferior": bool(lo > -margin),
+            "ci_reliable": units >= MIN_CI_CHUNKS}
 
 
-def protocol_margin(batch_dev: pd.Series, static_dev: pd.Series, **ci_kwargs) -> dict:
+def protocol_margin(batch_dev: pd.Series, static_dev: pd.Series, by_day: bool = False,
+                    origin: pd.Timestamp | None = None, **ci_kwargs) -> dict:
     """Non-inferiority margin delta from dev (protocol, Eq. 1).
 
     batch_dev, static_dev: per-chunk metric of the reference batch and the
@@ -415,7 +455,9 @@ def protocol_margin(batch_dev: pd.Series, static_dev: pd.Series, **ci_kwargs) ->
     rule is applied to whatever metric and chunk length is passed, so the
     6-hour sensitivity run derives its own delta on its own dev chunks.
     """
-    pair = pd.concat({"b": batch_dev, "s": static_dev}, axis=1, join="inner").dropna()
+    pair = pd.concat({"b": batch_dev, "s": static_dev}, axis=1, join="inner").dropna().sort_index()
+    if by_day and len(pair):
+        ci_kwargs["groups"] = day_groups(pair.index, origin)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         _, m1, _ = block_bootstrap_ci(pair["b"] - pair["s"], **ci_kwargs)
@@ -442,9 +484,11 @@ def compare_at_chunk(a: pd.DataFrame, b: pd.DataFrame, chunk: pd.Timedelta,
                      informative_only: bool | None = None, alpha: float = 1.0) -> dict:
     """paired_comparison of two models' records (a = online, b = batch) on
     the same segment, scored with `chunk`. Sub-day chunks keep only
-    informative chunks and use day-long bootstrap blocks."""
+    informative chunks and are bootstrapped by whole days (counted from
+    the segment start, so a day matches a 1-day chunk)."""
     kw = dict(metric=metric, informative_only=informative_only, alpha=alpha)
     out = paired_comparison(chunk_metric(a, chunk, prefix_fraud_rate, **kw),
                             chunk_metric(b, chunk, prefix_fraud_rate, **kw),
-                            margin, block_len=day_block_len(chunk))
+                            margin, by_day=chunk < pd.Timedelta(days=1),
+                            origin=min(a[TIME_COL].min(), b[TIME_COL].min()))
     return {"chunk_h": chunk / pd.Timedelta(hours=1), "metric": metric, "margin": margin, **out}

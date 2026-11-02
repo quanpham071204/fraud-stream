@@ -18,7 +18,7 @@ There is no batch model yet, so this is not H1. GaussianNB is the reference here
 | 03:00-09:00 | 46-106 | 64-100% | 1 |
 | last day (trimmed tail) | 900-2,700 | 2.4-8.6% | 2-5 |
 
-PaySim keeps generating fraud at night while genuine volume almost stops. In the 03:00-09:00 chunk k = 1 and Pr@k = 1 for any ranking, so raw mean Pr@k over 6-hour chunks is about 0.24-0.30 for every model, random included (the inflated numbers in the 2026-10-31 run). Fix: a chunk is *informative* when k >= 10 and fraud rate <= 50%; 23 of 33 suffix chunks and 12 of 16 dev chunks are informative (the 7 night chunks and 3 tail chunks are left out). Lift = Pr@k / chunk fraud rate (1 = random) is reported next to Pr@k. Bootstrap blocks are one day (4 chunks).
+PaySim keeps generating fraud at night while genuine volume almost stops. In the 03:00-09:00 chunk k = 1 and Pr@k = 1 for any ranking, so raw mean Pr@k over 6-hour chunks is about 0.24-0.30 for every model, random included (the inflated numbers in the 2026-10-31 run). Fix: a chunk is *informative* when k >= 10 and fraud rate <= 50%; 23 of 33 suffix chunks and 12 of 16 dev chunks are informative (the 7 night chunks and 3 tail chunks are left out). Lift = Pr@k / chunk fraud rate (1 = random) is reported next to Pr@k. The bootstrap resamples whole days of chunks.
 
 ## Results (suffix, seed-averaged per chunk, reference GaussianNB)
 
@@ -29,14 +29,14 @@ delta: protocol fallback 0.10 x reference mean on dev (no static model yet), der
 | 1 day | Pr@k | HAT gini/mc | 8 | 0.029 | 0.053 | -0.024 [-0.035, -0.020] | 0.004 | no | 0.078 |
 | 1 day | Pr@k | HAT hellinger/nba | 8 | 0.021 | 0.053 | -0.032 [-0.062, -0.007] | 0.004 | no | 0.078 |
 | 1 day | Pr@k | HAT info_gain/nba | 8 | 0.009 | 0.053 | -0.044 [-0.069, -0.028] | 0.004 | no | 0.023 |
-| 6 h | Pr@k | HAT gini/mc | 23 | 0.046 | 0.026 | +0.020 [-0.004, +0.044] | 0.002 | no | 0.53 |
+| 6 h | Pr@k | HAT gini/mc | 23 | 0.046 | 0.026 | +0.020 [-0.005, +0.043] | 0.002 | no | 0.53 |
 | 6 h | Pr@k | HAT hellinger/nba | 23 | 0.017 | 0.026 | -0.008 [-0.015, +0.001] | 0.002 | no | 0.54 |
-| 6 h | Pr@k | HAT info_gain/nba | 23 | 0.002 | 0.026 | -0.024 [-0.042, -0.009] | 0.002 | no | 0.010 |
-| 6 h | lift | HAT gini/mc | 23 | 15.3 | 8.0 | +7.3 [-0.4, +14.2] | 1.6 | yes | 0.38 |
-| 6 h | lift | HAT hellinger/nba | 23 | 6.2 | 8.0 | -1.9 [-4.0, +0.7] | 1.6 | no | 0.46 |
-| 6 h | lift | HAT info_gain/nba | 23 | 0.98 | 8.0 | -7.1 [-12.4, -2.8] | 1.6 | no | 0.010 |
+| 6 h | Pr@k | HAT info_gain/nba | 23 | 0.002 | 0.026 | -0.024 [-0.041, -0.008] | 0.002 | no | 0.010 |
+| 6 h | lift | HAT gini/mc | 23 | 15.3 | 8.0 | +7.3 [-0.5, +13.7] | 1.6 | yes | 0.38 |
+| 6 h | lift | HAT hellinger/nba | 23 | 6.2 | 8.0 | -1.9 [-4.2, +0.8] | 1.6 | no | 0.46 |
+| 6 h | lift | HAT info_gain/nba | 23 | 0.98 | 8.0 | -7.1 [-12.1, -1.9] | 1.6 | no | 0.010 |
 
-(The run CSV counted 24 informative suffix chunks under an earlier k >= 5; the report recomputes the flag with k >= 10.) 1-day CIs come from 8 chunks and are flagged unreliable (< 10 chunks); 6-hour CIs from 23 chunks are not.
+(The run CSV counted 24 informative suffix chunks under an earlier k >= 5; the report recomputes the flag with k >= 10.) 6-hour CIs resample whole days (counted from the segment start), since dropping night chunks leaves 2-4 chunks per day and fixed blocks of 4 chunks would straddle days (raised by Vĩnh on PR #5). Both chunk lengths therefore rest on the same 8 suffix days and all CIs are flagged unreliable (< 10 resampling units): the 6-hour analysis adds resolution within a day, not independent days.
 
 ## Findings
 

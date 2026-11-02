@@ -82,7 +82,7 @@ print(summarize(segment(records, splits, "suffix"), six, prefix_rate))   # adds 
 # compare_at_chunk(online_suffix, batch_suffix, six, prefix_rate, margin, metric="lift")
 ```
 
-PaySim has almost no genuine transactions between 03:00 and 09:00 while fraud continues, so that 6-hour chunk holds ~70 transactions, nearly all fraud, and k = 1: Pr@k is 1 for any model. Such chunks are flagged `informative = False` (k < 10 or fraud rate > 50%) and left out; lift = Pr@k / chunk fraud rate (1 = random) is reported next to Pr@k, and bootstrap blocks span one day. `protocol_margin` derives delta on dev with protocol Eq. 1 for any chunk length and metric. `scripts/compare_hat_paysim.py` writes both chunk lengths and a per-chunk CSV; `scripts/sensitivity_report.py` turns that into paired comparison tables.
+PaySim has almost no genuine transactions between 03:00 and 09:00 while fraud continues, so that 6-hour chunk holds ~70 transactions, nearly all fraud, and k = 1: Pr@k is 1 for any model. Such chunks are flagged `informative = False` (k < 10 or fraud rate > 50%) and left out; lift = Pr@k / chunk fraud rate (1 = random) is reported next to Pr@k, and the bootstrap resamples whole days (a day can keep 2-4 chunks after the filter). `protocol_margin` derives delta on dev with protocol Eq. 1 for any chunk length and metric. `scripts/compare_hat_paysim.py` writes both chunk lengths and a per-chunk CSV; `scripts/sensitivity_report.py` turns that into paired comparison tables.
 
 The synthetic generator (`generate_stream`, drift presets `none`, `fraud_adapts`, `holiday`, `new_attack`) stays available as a supplementary scenario; see `notebooks/01_end_to_end_demo.ipynb`.
 

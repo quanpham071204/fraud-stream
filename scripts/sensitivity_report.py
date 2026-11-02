@@ -8,7 +8,8 @@ candidates of one table), and non-inferiority against delta.
 
 - Primary chunk (1 day): Pr@k on every chunk, as in H1.
 - Sub-day chunks (6 h): Pr@k and lift on informative chunks only, with
-  bootstrap blocks of one day (see fraudstream.evaluation, SENSITIVITY).
+  bootstrap by whole days, counted from the segment start (see
+  fraudstream.evaluation, SENSITIVITY).
 
 delta is derived on dev for each chunk length and metric with the
 protocol rule (Eq. 1): 0.5 * M1 with M1 = LB95[reference - static] when
@@ -26,7 +27,7 @@ import warnings
 
 import pandas as pd
 
-from fraudstream.evaluation import (MAX_INFORMATIVE_RATE, MIN_K, day_block_len, holm,
+from fraudstream.evaluation import (MAX_INFORMATIVE_RATE, MIN_K, holm,
                                    paired_comparison, protocol_margin)
 
 
@@ -45,12 +46,15 @@ def report(chunks: pd.DataFrame, reference: str, static: str | None,
     candidates = [c for c in chunks["config"].unique() if c not in (reference, static)]
     rows = []
     for hours in sorted(chunks["chunk_h"].unique(), reverse=True):
-        block = day_block_len(pd.Timedelta(hours=hours))
+        sub_day = hours < 24
+        # Day boundaries from the segment start, so a day matches a 1-day chunk.
+        origin = {seg: chunks.loc[(chunks["segment"] == seg) & (chunks["chunk_h"] == hours),
+                                  "chunk_start"].min() for seg in ("dev", "suffix")}
         for metric in (["precision"] if hours >= 24 else ["precision", "lift"]):
             ref_dev = per_chunk(chunks, reference, "dev", hours, metric)
             if static is not None:
                 m = protocol_margin(ref_dev, per_chunk(chunks, static, "dev", hours, metric),
-                                    block_len=block)
+                                    by_day=sub_day, origin=origin["dev"])
             else:
                 m = {"delta": 0.10 * ref_dev.mean(), "fallback": True}
             delta = margin if (margin is not None and metric == "precision") else m["delta"]
@@ -60,7 +64,8 @@ def report(chunks: pd.DataFrame, reference: str, static: str | None,
                 with warnings.catch_warnings(record=True) as w:
                     warnings.simplefilter("always")
                     out = paired_comparison(per_chunk(chunks, cand, "suffix", hours, metric),
-                                            ref, delta, block_len=block)
+                                            ref, delta, by_day=sub_day,
+                                            origin=origin["suffix"])
                 table.append({"chunk_h": hours, "metric": metric, "candidate": cand,
                               "reference": reference, "delta": delta,
                               "delta_rule": "fallback" if m["fallback"] else "eq1",
@@ -75,7 +80,7 @@ def report(chunks: pd.DataFrame, reference: str, static: str | None,
 
 
 def to_markdown(res: pd.DataFrame) -> str:
-    cols = ["chunk_h", "metric", "candidate", "n_chunks", "cand_mean", "ref_mean", "mean_diff",
+    cols = ["chunk_h", "metric", "candidate", "n_chunks", "n_units", "cand_mean", "ref_mean", "mean_diff",
             "ci_low", "ci_high", "delta", "non_inferior", "p_holm", "ci_reliable"]
     t = res[cols].copy()
     for c in ["cand_mean", "ref_mean", "mean_diff", "ci_low", "ci_high", "delta", "p_holm"]:
@@ -96,7 +101,7 @@ def main():
     p.add_argument("--csv", default=None, help="write the full table as CSV")
     args = p.parse_args()
 
-    chunks = pd.read_csv(args.chunks)
+    chunks = pd.read_csv(args.chunks, parse_dates=["chunk_start"])
     res = report(chunks, args.reference, args.static, args.margin)
     md = to_markdown(res)
     print(md)

@@ -7,7 +7,7 @@ from fraudstream.evaluation import (
     alert_budget,
     block_bootstrap_ci,
     compare_at_chunk,
-    day_block_len,
+    day_groups,
     expected_hits_at_k,
     holm,
     paired_comparison,
@@ -221,10 +221,29 @@ def test_sub_day_chunks_flag_trivial_chunks_and_report_lift():
     assert precision_recall_at_k(rec, DAY, 0.05)["informative"].all()
 
 
-def test_day_block_len():
-    assert day_block_len(pd.Timedelta(hours=6)) == 4
-    assert day_block_len(pd.Timedelta(hours=3)) == 8
-    assert day_block_len(DAY) is None
+def test_day_groups_follow_dates_not_chunk_counts():
+    six = pd.Timedelta(hours=6)
+    t0 = pd.Timestamp("2026-04-01 15:00")
+    # Night chunk (index 2) of each day dropped: 3 chunks per day remain.
+    starts = [t0 + i * six for i in range(12) if i % 4 != 2]
+    assert list(day_groups(starts)) == [0, 0, 0, 1, 1, 1, 2, 2, 2]
+    assert list(day_groups(starts, origin=t0 - DAY)) == [1, 1, 1, 2, 2, 2, 3, 3, 3]
+
+
+def test_bootstrap_by_groups_resamples_whole_days():
+    # Day-level shifts: all chunks of a day share a common offset. Resampling
+    # whole days must give a wider CI than resampling single chunks.
+    rng = np.random.default_rng(1)
+    day_effect = rng.normal(0, 1, 30)
+    groups = np.repeat(np.arange(30), 3)
+    x = day_effect[groups] + rng.normal(0, 0.1, 90)
+    _, lo_c, hi_c = block_bootstrap_ci(x, block_len=1)
+    m, lo_d, hi_d = block_bootstrap_ci(x, block_len=1, groups=groups)
+    assert m == pytest.approx(x.mean())
+    assert hi_d - lo_d > 1.4 * (hi_c - lo_c)
+    # Uneven days: the resampled mean weights each chunk once.
+    m2, lo2, hi2 = block_bootstrap_ci([1.0, 1.0, 1.0, 4.0] * 5, groups=np.repeat(np.arange(10), 2))
+    assert m2 == pytest.approx(1.75) and lo2 <= m2 <= hi2
 
 
 def test_compare_at_chunk_uses_informative_chunks():
@@ -232,6 +251,7 @@ def test_compare_at_chunk_uses_informative_chunks():
     good, bad = diurnal_records(good=True), diurnal_records(good=False)
     out = compare_at_chunk(good, bad, six, prefix_fraud_rate=0.05, margin=0.01)
     assert out["n_chunks"] == 12 * 3  # night chunks left out
+    assert out["n_units"] == 12  # bootstrapped by day
     assert out["mean_diff"] > 0 and out["non_inferior"]
     lift = compare_at_chunk(bad, good, six, 0.05, margin=1.0, metric="lift")
     assert lift["mean_diff"] < 0 and not lift["non_inferior"]
