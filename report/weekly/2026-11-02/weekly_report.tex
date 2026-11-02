@@ -1,0 +1,233 @@
+\documentclass[10pt,a4paper]{article}
+\usepackage[margin=1.7cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs,tabularx,array}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{enumitem}
+\usepackage{titlesec}
+\usepackage[hidelinks]{hyperref}
+\usepackage{caption}
+\captionsetup{font=small,labelfont=bf,skip=3pt}
+\setlist{nosep,leftmargin=1.3em}
+\titleformat{\section}{\large\bfseries}{\thesection.}{0.5em}{}
+\titleformat{\subsection}{\normalsize\bfseries}{\thesubsection}{0.5em}{}
+\titlespacing*{\section}{0pt}{8pt}{3pt}
+\titlespacing*{\subsection}{0pt}{5pt}{2pt}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{3pt}
+\definecolor{todo}{HTML}{FFF2CC}
+\definecolor{todoframe}{HTML}{BF9000}
+\newcommand{\vinhbox}[2]{%
+  \par\noindent\fcolorbox{todoframe}{todo}{\parbox{\dimexpr\linewidth-2\fboxsep-2\fboxrule}{\small
+  \textbf{[To be completed by T\^on V\~inh: #1]}\\ #2}}\par}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+
+\begin{document}
+
+{\Large\bfseries Weekly Progress Report -- Group 8 (Credit Card Fraud)}\\[2pt]
+Multidisciplinary Project, Semester 261 \textperiodcentered{} Members: Ph\d{a}m Anh Qu\^an, T\^on V\~inh \textperiodcentered{} To: anh Ki\^en\\
+Reporting period: 27 October -- 2 November 2026 \textperiodcentered{} Written: 2 November 2026\\ Repository: \texttt{quanpham071204/fraud-stream}
+
+\medskip
+\noindent\fbox{\parbox{\dimexpr\linewidth-2\fboxsep-2\fboxrule}{\small
+\textbf{Summary.} The evaluation pipeline was corrected in six places found during the first PaySim runs (pull requests \#2, \#3).
+A 5-seed run on the full trimmed PaySim stream (2.62\,M transactions) shows that, on the primary 1-day chunks, an online Gaussian
+naive Bayes beats every HAT setting, that \texttt{max\_share\_to\_split}$=1.0$ hurts all HAT variants, and that settings tuned by Optuna
+on 4 dev days do not transfer to other seeds. Following the decision of 2 November, 1-day chunks remain the primary protocol and
+6-hour chunks were added as a sensitivity analysis (PR \#5): on 6-hour chunks the ranking of NB and HAT-gini reverses, which we trace to a
+PaySim night-time artefact. A first per-class drift detector for HAT was prototyped (PR \#4). Batch/static XGBoost, needed to test H1, is not
+yet in the repository.}}
+
+%======================================================================
+\section{Work completed}
+
+\subsection*{1.1 Ph\d{a}m Anh Qu\^an -- data, evaluation loop, per-class drift}
+\begin{tabularx}{\linewidth}{@{}p{3.3cm}L@{}}
+\toprule
+Item & Result \\
+\midrule
+Evaluation fixes (PR \#2) &
+\textbf{Short last chunk}: dropped when its transactions span $<50\%$ of the chunk length (PaySim dev had a 2-hour last ``day'' weighted like a full day).
+\textbf{D after trimming}: \texttt{protocol\_delay} recomputes $D=0.12\times$ prefix length on the data actually used: 28\,h on trimmed PaySim instead of 48\,h.
+\textbf{Ties at $k$}: HAT produced only 29--64 distinct scores per day, so Pr@$k$ depended on row order (two dev days at 0); ties are now broken in expectation.
+\textbf{Small-sample CIs}: warning and \texttt{ci\_reliable} flag below 10 chunks.
+\textbf{Threshold ties} and a \textbf{paired comparison} (block-bootstrap CI, Wilcoxon, Holm, non-inferiority test). \\
+HAT script fixes (PR \#3) &
+\texttt{run\_hat\_defaults.py}: protocol $D$, label seed fixed to 0 (model seeds no longer redraw label delays), loop time from the evaluation loop, tie counts, \texttt{--max-share-to-split} flag (default 0.99), tree size. \\
+Comparison run (31 Oct) &
+\texttt{compare\_hat\_paysim.py}: GaussianNB vs.\ 3 HAT variants $\times$ \{0.99, 1.0\} $\times$ 5 seeds, plus V\~inh's Optuna-v4 best settings re-evaluated on seeds 0--4 (\S3.2). \\
+Per-class drift (PR \#4, draft) &
+\texttt{PerClassHAT}: one ADWIN per class at each node, error $1-\hat p(\text{true class})$, class-balanced node error for drift acceptance, leaf weighting and subtree swap (\S2.3, \S3.4). \\
+6-hour sensitivity (PR \#5) &
+\texttt{sensitivity\_chunks} in the dataset config, per-chunk lift and an informativeness filter, day-long bootstrap blocks, $\delta$ by protocol Eq.~(1), \texttt{sensitivity\_report.py} (\S2.2, \S3.3). \\
+Tests & 29 $\rightarrow$ 42 unit tests, all passing (Fig.~\ref{fig:log}). \\
+\bottomrule
+\end{tabularx}
+
+Status: PR \#1 is merged into \texttt{main}; PRs \#2--\#5 are open drafts waiting for review (\#3 and \#5 are stacked on \#2).
+
+\subsection*{1.2 T\^on V\~inh -- HAT variants, Optuna, baselines}
+\vinhbox{section 1.2}{Describe the work of this week in the same table format: (i) \texttt{run\_hat\_defaults.py} on \texttt{vinh/hat-models};
+(ii) the Optuna script (search space, objective, number of trials, data fraction, seeds), and push it to the repository;
+(iii) any progress on ARF and Static/Batch XGBoost in the shared event loop.}
+
+%======================================================================
+\section{Theory background}
+
+\subsection*{2.1 Prequential evaluation under delayed and noisy labels}
+Each transaction is scored on arrival and learned only when its label arrives. With $D=0.12\times$ prefix length,
+genuine labels arrive after $D$, reported frauds after $d\sim\mathrm{LogNormal}(\ln(0.3D),1.41^2)$ capped at $D$, and 5\% of frauds are never reported
+(they arrive at $D$ labelled genuine). Models learn from the observed label, while all metrics use the true label.
+The 0--20\% segment trains tuning candidates, 20--50\% (dev) selects settings and the margin, and 50--100\% (suffix) is locked.
+
+\subsection*{2.2 Per-chunk metrics, ties, lift and informative chunks}
+For chunk $c$ with $n_c$ transactions the alert budget is $k_c=\max(1,\operatorname{round}(\alpha\,\pi_{\text{prefix}}\,n_c))$, $\alpha=1$.
+If $A$ is the set of scores strictly above the $k$-th score and $T$ the set tied with it, the expected hits under a random tie-break are
+\[
+\mathbb{E}[\text{hits}_c]=\textstyle\sum_{i\in A}y_i+(k_c-|A|)\,\frac{1}{|T|}\sum_{i\in T}y_i,\qquad
+\text{Pr@}k_c=\mathbb{E}[\text{hits}_c]/k_c,\qquad \text{lift}_c=\text{Pr@}k_c/\pi_c,
+\]
+where $\pi_c$ is the chunk's fraud rate; a random ranking has lift 1. For sub-day chunks a chunk is \emph{informative} if $k_c\ge 10$ and
+$\pi_c\le 0.5$. Otherwise Pr@$k$ is either coarse ($k_c=1$ gives only 0 or 1) or reached by any ranking (an all-fraud chunk).
+
+\subsection*{2.3 Non-inferiority, bootstrap and the HAT drift mechanism}
+H1 holds if the lower 95\% bound of $\Delta=\text{Pr@}k(\text{online})-\text{Pr@}k(\text{batch})$ on the suffix exceeds $-\delta$, with
+$\delta=0.5\,M_1$, $M_1=\mathrm{LB}_{95}[\text{Pr@}k(\text{batch})-\text{Pr@}k(\text{static})]$ on dev, and fallback $\delta=0.10\,\text{Pr@}k(\text{batch})$ if $M_1\le0$.
+Confidence intervals use a moving-block bootstrap over chunks (block length $n^{1/3}$, or one day of chunks for sub-day chunks so each block keeps the daily cycle),
+supported by Wilcoxon signed-rank tests with Holm correction.
+HAT splits a leaf once the Hoeffding bound $\epsilon=\sqrt{R^2\ln(1/\delta_{\text{split}})/(2n)}$ separates the two best splits.
+River only tries a split if the majority class is below \texttt{max\_share\_to\_split} (default 0.99), so at a 0.2\% fraud rate the tree can stay a single leaf.
+Standard HAT monitors the aggregate 0/1 error with ADWIN, which the genuine class dominates.
+\texttt{PerClassHAT} keeps one detector per class and feeds it $1-\hat p(y)$, so that a change in the fraud class alone can trigger an alternate subtree.
+
+%======================================================================
+\section{Experimental results}
+
+\subsection*{3.1 Setup}
+PaySim, TRANSFER and CASH\_OUT only, low-volume tail trimmed: 2{,}621{,}525 transactions, features \texttt{TX\_AMOUNT}, \texttt{is\_transfer}, \texttt{hour\_of\_day}.
+$D=28$\,h, label seed 0. Splits: $t_{20}=$ 6 Jan 13:00, $t_0=$ 10 Jan 15:00 (simulated time).
+Prefix fraud rate 0.20\%. Dev: 4 daily chunks, 1{,}053 frauds. Suffix: 8 daily chunks, 2{,}169 frauds.
+River 0.26.1, HAT seeds 0--4 (GaussianNB is deterministic). One prequential run per model over the whole stream is scored with both chunk lengths.
+There is no batch model yet, so the comparisons below use GaussianNB as reference. \textbf{They are not a test of H1.}
+
+\subsection*{3.2 Primary protocol: 1-day chunks}
+\begin{minipage}[t]{0.56\linewidth}\vspace{0pt}
+\footnotesize\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+Model (suffix, 8 days) & Pr@$k$ & sd & AUC-PR & leaves\\
+\midrule
+GaussianNB & \textbf{0.053} & -- & 0.021 & -- \\
+HAT gini/MC, 0.99 (default) & 0.029 & 0.007 & 0.019 & 3.4\\
+HAT hellinger/NBA, 0.99 & 0.021 & 0.017 & 0.016 & 2.2\\
+HAT gini/MC, 1.0 & 0.020 & 0.014 & 0.018 & 25\\
+HAT gini/MC, Optuna v4 best & 0.019 & 0.014 & 0.016 & 21\\
+HAT info-gain/NBA, 0.99 & 0.009 & 0.004 & 0.006 & 1\\
+HAT hellinger/NBA, Optuna v4 & 0.006 & 0.002 & 0.003 & 25\\
+HAT info-gain/NBA, 1.0 & 0.004 & 0.003 & 0.002 & 21\\
+HAT info-gain/NBA, Optuna v4 & 0.003 & 0.002 & 0.002 & 22\\
+HAT hellinger/NBA, 1.0 & 0.003 & 0.001 & 0.002 & 29\\
+\midrule
+Random ranking & 0.0017 & & & \\
+\bottomrule
+\end{tabular}
+\captionof{table}{Suffix results on 1-day chunks (31 Oct run; mean over 5 seeds, sd across seeds).}
+\end{minipage}\hfill
+\begin{minipage}[t]{0.42\linewidth}\vspace{0pt}
+\centering
+\includegraphics[width=\linewidth]{fig/daily_prk.pdf}
+\captionof{figure}{Per-day suffix Pr@$k$ (lines: seed mean; bands: seed range; dotted: random).}
+\label{fig:daily}
+\end{minipage}
+
+\begin{itemize}
+\item GaussianNB is above twice the base rate on all 8 suffix days. HAT is erratic from day to day; for example, gini/MC seed 0 gives 0.118, 0.029, 0.003, 0.001, 0, 0.001, 0.056 and 0.115.
+\item \texttt{max\_share\_to\_split}$=1.0$ lets the trees grow (21--29 leaves) but lowers Pr@$k$ for every variant, so we keep the default 0.99.
+\item Optuna v4 best settings, which were chosen on one seed and 4 dev days, give 0.019/0.003/0.005 on dev with seeds 0--4 and are no better than the defaults.
+\item Paired over the 8 suffix days, NB minus HAT is positive for every seed. With only 8 chunks the CIs are flagged unreliable, and after Holm the
+gini and hellinger differences are not significant ($p_{\text{Holm}}=0.078$; info-gain $0.023$).
+\end{itemize}
+
+\subsection*{3.3 Sensitivity analysis: 6-hour chunks}
+\begin{minipage}[t]{0.42\linewidth}\vspace{0pt}
+\centering
+\includegraphics[width=\linewidth]{fig/sixhour.pdf}
+\captionof{figure}{Top: volume (bars, log) and fraud rate (line) of the 33 suffix 6-hour chunks. Bottom: lift on the 23 informative chunks.}
+\label{fig:six}
+\end{minipage}\hfill
+\begin{minipage}[t]{0.56\linewidth}\vspace{0pt}
+\small
+PaySim keeps generating fraud at night while genuine traffic almost stops. As a result, every 03:00--09:00 chunk has 46--106 transactions, 64--100\% of them fraud, with $k=1$.
+Without the filter, the mean 6-hour Pr@$k$ is 0.24--0.30 for every model, random scores included. After removing 7 night chunks and 3 tail chunks
+(23 of 33 suffix chunks remain):
+
+\smallskip
+{\footnotesize\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}llccc@{}}
+\toprule
+Chunk & Candidate vs NB & Metric & $\Delta$ [95\% CI] & $p_{\text{Holm}}$\\
+\midrule
+1 day & HAT gini & Pr@$k$ & $-0.024$ [$-0.035,-0.020$] & 0.078\\
+1 day & HAT hellinger & Pr@$k$ & $-0.032$ [$-0.062,-0.007$] & 0.078\\
+1 day & HAT info-gain & Pr@$k$ & $-0.044$ [$-0.069,-0.028$] & 0.023\\
+6 h & HAT gini & Pr@$k$ & $+0.020$ [$-0.004,+0.044$] & 0.53\\
+6 h & HAT hellinger & Pr@$k$ & $-0.008$ [$-0.015,+0.001$] & 0.54\\
+6 h & HAT info-gain & Pr@$k$ & $-0.024$ [$-0.042,-0.009$] & 0.010\\
+6 h & HAT gini & lift & $+7.3$ [$-0.4,+14.2$] & 0.38\\
+6 h & HAT hellinger & lift & $-1.9$ [$-4.0,+0.7$] & 0.46\\
+6 h & HAT info-gain & lift & $-7.1$ [$-12.4,-2.8$] & 0.010\\
+\bottomrule
+\end{tabular}}
+\captionof{table}{Paired comparisons on the suffix (seed-averaged chunks).}
+\end{minipage}
+
+\textbf{The two chunk lengths agree for info-gain HAT and disagree for gini HAT.} To see why, we split each model's daily top-$k$ by hour (seed 0).
+Of GaussianNB's 135 suffix hits, 58 (43\%) are 03:00--09:00 transactions, against 33 of 96 for HAT gini.
+The 1-day metric therefore partly rewards learning that \texttt{hour\_of\_day} $\in[3,8]$ means fraud, which is a property of the PaySim simulator. The informative 6-hour chunks
+remove this window and measure ranking within one part of the day, where all models are weak (NB Pr@$k$ 0--0.07 per chunk).
+Following the agreed protocol, H1 will be decided on 1-day chunks. We will report the 6-hour result as a sensitivity check, explain the disagreement, and call a comparison inconclusive where the two conflict.
+
+\subsection*{3.4 Per-class drift detection (synthetic, PR \#4)}
+On a synthetic stream where the fraud pattern moves from one feature to another (0.5\% fraud, 3 seeds, with and without a 12\,h delay),
+\texttt{PerClassHAT} started 3--4 alternate subtrees after the drift, against 0--1 for HAT. In both models, however, no alternate subtree replaced the main tree, and
+post-drift Pr@$k$ did not improve consistently (differences of $\pm$0.02--0.07). On the synthetic data \texttt{max\_share\_to\_split}$=1.0$ raises AUC-PR from 0.003 to 0.53--0.70, the opposite of PaySim,
+so this setting is a dataset-dependent trade-off to report, not a fix.
+
+\subsection*{3.5 Optuna tuning (V\~inh)}
+\vinhbox{section 3.5}{Table of the Optuna v3 and v4 studies: for each variant, the number of trials, the best dev Pr@$k$, the best parameters, the seed and the runtime, plus one figure (the trial history or a screenshot of the log).
+\textbf{Open issue to resolve before the numbers are used:} the v3 log shows info-gain/NBA trial 0 at dev Pr@$k=0.0559$ (seed 42, 4 chunks), but re-running info-gain/NBA with the default settings and the corrected pipeline gives 0.001--0.006 on seeds 0--4.
+Please send the exact command, commit, data file and seed of trial 0 so the two runs can be compared.}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.92\linewidth]{fig/run_log.pdf}
+\caption{Excerpt of the 2 November cloud run (16 runs: GaussianNB and 3 default HAT variants $\times$ 5 seeds) and of the unit tests.}
+\label{fig:log}
+\end{figure}
+
+%======================================================================
+\section{Plan for next week (3 -- 9 November)}
+\begin{tabularx}{\linewidth}{@{}p{2.6cm}L@{}}
+\toprule
+Member & Tasks \\
+\midrule
+Ph\d{a}m Anh Qu\^an &
+Merge PRs \#2, \#3 and \#5 after review.
+Run an ablation without \texttt{hour\_of\_day} to measure how much of each model's daily score comes from the night artefact.
+Add GaussianNB as an online baseline in the shared tables.
+Implement the H1 tables ($\delta$ from Eq.~(1), paired tests with Holm) as soon as the batch and static runs exist.
+Run the alternate-subtree swap test of \texttt{PerClassHAT} and evaluate it on PaySim.
+Run the same pipeline on ULB (3-hour chunks). \\
+T\^on V\~inh &
+\vinhbox{plan}{Planned items, e.g.\ Static/Batch XGBoost (expanding and sliding) and ARF in the shared event loop with the per-chunk CSV output; Optuna re-run on the corrected pipeline with several seeds; resolving the 0.056 discrepancy.} \\
+Both & One in-person meeting with anh Ki\^en (Mon/Wed/Fri); next weekly report on 9 November. \\
+\bottomrule
+\end{tabularx}
+
+\textbf{Question for anh Ki\^en.} PaySim's \texttt{hour\_of\_day} lets models learn the simulator's night-time fraud pattern.
+Our loader derives it from \texttt{step}; the protocol does not mention it. Should we keep it, or report the main results without it and the version with it as a secondary result?
+
+\end{document}
