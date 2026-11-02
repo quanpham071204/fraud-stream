@@ -2,10 +2,16 @@
 
 Each configuration runs the prequential loop over the whole trimmed stream
 (labels arrive with the protocol delay) and is scored per chunk on the dev
-segment (20-50%) and on the locked suffix (50-100%). Writes one row per
-(configuration, seed, segment, chunk length) to a CSV.
+segment (20-50%) and on the locked suffix (50-100%), with the primary
+chunk (1 day) and the sensitivity chunks of CONFIGS["paysim"] (6 hours).
+The run itself does not depend on the chunk length.
 
-    python scripts/compare_hat_paysim.py --data data/paysim.csv --out results/compare.csv
+Writes one row per (configuration, seed, segment, chunk length) to --out
+and one row per chunk to --chunks-out (input of sensitivity_report.py).
+
+    python scripts/compare_hat_paysim.py --data data/paysim.csv --out results/compare.csv \
+        --configs "gaussian_nb|share0.99"
+    python scripts/sensitivity_report.py results/compare_chunks.csv --reference gaussian_nb
 """
 
 from __future__ import annotations
@@ -13,12 +19,13 @@ from __future__ import annotations
 import argparse
 import itertools
 import os
+import re
 from concurrent.futures import ProcessPoolExecutor, as_completed
 
 import pandas as pd
 from river import naive_bayes, tree
 
-from fraudstream.datasets import load_paysim
+from fraudstream.datasets import CONFIGS, load_paysim
 from fraudstream.evaluation import precision_recall_at_k, prequential, windowed_pr_auc
 from fraudstream.labels import add_protocol_labels, protocol_delay, protocol_splits, segment
 
@@ -64,27 +71,38 @@ def run(job):
     df, features, splits, prefix_rate = _DATA["df"], _DATA["features"], _DATA["splits"], _DATA["rate"]
     model = make_model(params, seed)
     rec = prequential(df, model, features)
-    rows = []
+    cfg = CONFIGS["paysim"]
+    rows, chunk_rows = [], []
     for seg in ["dev", "suffix"]:
         part = segment(rec, splits, seg)
-        for chunk in [pd.Timedelta(days=1), pd.Timedelta(hours=6)]:
+        for chunk in (cfg.chunk, *cfg.sensitivity_chunks):
+            hours = chunk / pd.Timedelta(hours=1)
             prk = precision_recall_at_k(part, chunk, prefix_rate)
+            info = prk[prk["informative"]]
             auc = windowed_pr_auc(part, chunk)
             rows.append({
-                "config": name, "seed": seed, "segment": seg, "chunk_h": chunk / pd.Timedelta(hours=1),
-                "n_chunks": len(prk), "precision_at_k": prk["precision"].mean(),
+                "config": name, "seed": seed, "segment": seg, "chunk_h": hours,
+                "primary": chunk == cfg.chunk,
+                "n_chunks": len(prk), "n_informative": len(info),
+                "precision_at_k": prk["precision"].mean(),
+                # Sensitivity metrics: informative chunks only (see evaluation.py).
+                "precision_informative": info["precision"].mean(),
+                "lift_at_k": info["lift"].mean(),
+                "lift_median": info["lift"].median(),
                 "precision_median": prk["precision"].median(),
-                "chunks_above_base": int((prk["precision"] > 2 * prk["n_fraud"] / prk["n"]).sum()),
+                "chunks_above_base": int((info["lift"] > 2).sum()),
                 "recall_at_k": prk["recall"].mean(),
                 "pr_auc": auc["pr_auc"].mean() if len(auc) else float("nan"),
                 "max_tied_at_k": int(prk["tied"].max()),
-                "per_chunk": prk["precision"].round(4).tolist() if chunk == pd.Timedelta(days=1) else None,
                 "n_leaves": getattr(model, "n_leaves", None), "height": getattr(model, "height", None),
                 "elapsed_s": rec.attrs["elapsed_s"],
             })
+            chunk_rows.append(prk.rename_axis("chunk_start").reset_index().assign(
+                config=name, seed=seed, segment=seg, chunk_h=hours, prefix_fraud_rate=prefix_rate))
     print(f"done {name} seed={seed} suffix Pr@k={rows[2]['precision_at_k']:.4f} "
-          f"leaves={rows[0]['n_leaves']} {rec.attrs['elapsed_s']:.0f}s", flush=True)
-    return rows
+          f"lift(6h)={rows[3]['lift_at_k']:.1f} leaves={rows[0]['n_leaves']} "
+          f"{rec.attrs['elapsed_s']:.0f}s", flush=True)
+    return rows, pd.concat(chunk_rows, ignore_index=True)
 
 
 def init(data_path):
@@ -100,11 +118,16 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("--data", default="data/paysim.csv")
     p.add_argument("--out", default="results/compare_hat_paysim.csv")
+    p.add_argument("--chunks-out", default=None,
+                   help="per-chunk CSV (default: --out with _chunks before .csv)")
+    p.add_argument("--configs", default=".*",
+                   help="regex on configuration names, e.g. 'gaussian_nb|share0.99'")
     p.add_argument("--seeds", type=int, default=5)
     p.add_argument("--workers", type=int, default=os.cpu_count())
     args = p.parse_args()
 
-    jobs = list(configs(range(args.seeds)))
+    chunks_out = args.chunks_out or re.sub(r"(\.csv)?$", "_chunks.csv", args.out, count=1)
+    jobs = [j for j in configs(range(args.seeds)) if re.search(args.configs, j[0])]
     os.makedirs(os.path.dirname(args.out) or ".", exist_ok=True)
     done = set()
     if os.path.exists(args.out):  # resume: skip runs already written
@@ -114,9 +137,13 @@ def main():
     print(f"{len(jobs)} runs on {args.workers} workers", flush=True)
     with ProcessPoolExecutor(args.workers, initializer=init, initargs=(args.data,)) as ex:
         for fut in as_completed([ex.submit(run, j) for j in jobs]):
-            rows = pd.DataFrame(fut.result())
-            rows.to_csv(args.out, mode="a", index=False, header=not os.path.exists(args.out))
-    print(f"wrote {args.out}")
+            rows, chunk_rows = fut.result()
+            # Per-chunk rows first, so a run counted as done in --out has them.
+            chunk_rows.to_csv(chunks_out, mode="a", index=False,
+                              header=not os.path.exists(chunks_out))
+            pd.DataFrame(rows).to_csv(args.out, mode="a", index=False,
+                                      header=not os.path.exists(args.out))
+    print(f"wrote {args.out} and {chunks_out}")
 
 
 if __name__ == "__main__":
