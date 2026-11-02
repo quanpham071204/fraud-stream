@@ -9,11 +9,15 @@ once that label arrives. The model learns from OBSERVED_LABEL (which
 includes unreported frauds labelled genuine); every metric uses the true
 TX_FRAUD.
 
-Comparative metrics (protocol, Table 4), computed per chunk:
+Comparative metrics (protocol, Table 4), computed per chunk (chunks start
+at the first transaction passed in; a short last chunk is dropped):
 - Pr@k and Recall@k, k = alpha * prefix fraud rate * chunk size (primary);
 - AUC-PR per window with at least 30 frauds, block-bootstrap CI;
 - precision, recall, F1 at a threshold set from the previous chunk;
 - cost: latency p50/p95/p99, total update time, throughput, peak memory.
+Paired comparison of two models on the same chunks: mean difference with
+block-bootstrap CI, Wilcoxon signed-rank test (Holm across comparisons)
+and non-inferiority against a margin delta.
 Accuracy and ROC-AUC are not reported.
 """
 
@@ -23,6 +27,7 @@ import heapq
 import math
 import time
 import tracemalloc
+import warnings
 from typing import Iterable
 
 import numpy as np
@@ -140,24 +145,65 @@ def chunk_index(records: pd.DataFrame, chunk: pd.Timedelta,
     return (origin + n * chunk).rename("chunk")
 
 
+def iter_chunks(records: pd.DataFrame, chunk: pd.Timedelta, drop_partial: bool = True,
+                min_fraction: float = 0.5):
+    """Yield (chunk start, rows) in time order.
+
+    Chunks start at the first transaction, so only the last one can be cut
+    short by the end of the segment (e.g. 2 hours of a 1-day chunk). With
+    drop_partial it is left out when its transactions span less than
+    `min_fraction` of the chunk length. The test is on time, not on row
+    count, so a full but quiet chunk is kept.
+    """
+    groups = list(records.groupby(chunk_index(records, chunk), sort=True))
+    if drop_partial and len(groups) > 1:
+        start, last = groups[-1]
+        if last[TIME_COL].max() - start < min_fraction * chunk:
+            groups = groups[:-1]
+    return groups
+
+
 def alert_budget(prefix_fraud_rate: float, chunk_size: int, alpha: float = 1.0) -> int:
     """k = alpha * prefix fraud rate * chunk size, at least 1."""
     return max(1, round(alpha * prefix_fraud_rate * chunk_size))
 
 
+def expected_hits_at_k(scores: np.ndarray, labels: np.ndarray, k: int) -> tuple[float, int]:
+    """Expected frauds among the top k under a random tie-break, and the
+    number of transactions tied at the k-th score."""
+    # A NaN score would never compare equal to the cut; rank it last.
+    scores = np.nan_to_num(np.asarray(scores, dtype=float), nan=-np.inf)
+    k = min(k, len(scores))
+    if k == 0:
+        return 0.0, 0
+    cut = np.partition(scores, len(scores) - k)[len(scores) - k]
+    above = scores > cut
+    at = scores == cut
+    n_at = int(at.sum())
+    hits = labels[above].sum() + (k - above.sum()) * labels[at].sum() / n_at
+    return float(hits), n_at
+
+
 def precision_recall_at_k(records: pd.DataFrame, chunk: pd.Timedelta,
-                          prefix_fraud_rate: float, alpha: float = 1.0) -> pd.DataFrame:
+                          prefix_fraud_rate: float, alpha: float = 1.0,
+                          drop_partial: bool = True) -> pd.DataFrame:
     """Per chunk: Pr@k (share of fraud among the k highest scores) and
-    Recall@k (share of the chunk's frauds caught in the top k)."""
+    Recall@k (share of the chunk's frauds caught in the top k).
+
+    Scores tied at the k-th place are broken at random in expectation:
+    the slots left after the strictly higher scores are filled with the
+    tied group's fraud rate, so row order never changes the result.
+    `tied` counts the transactions sharing the k-th score."""
     rows = {}
-    for start, g in records.groupby(chunk_index(records, chunk), sort=True):
+    for start, g in iter_chunks(records, chunk, drop_partial):
         k = alert_budget(prefix_fraud_rate, len(g), alpha)
-        hits = int(g.nlargest(k, "score")[LABEL_COL].sum())
+        hits, tied = expected_hits_at_k(g["score"].to_numpy(), g[LABEL_COL].to_numpy(), k)
         n_fraud = int(g[LABEL_COL].sum())
         rows[start] = {
             "n": len(g),
             "n_fraud": n_fraud,
             "k": k,
+            "tied": tied,
             "precision": hits / k,
             "recall": hits / n_fraud if n_fraud else np.nan,
             "labels_seen": int(g["labels_seen"].iat[-1]) if "labels_seen" in g else np.nan,
@@ -166,36 +212,43 @@ def precision_recall_at_k(records: pd.DataFrame, chunk: pd.Timedelta,
 
 
 def threshold_metrics(records: pd.DataFrame, chunk: pd.Timedelta,
-                      prefix_fraud_rate: float, alpha: float = 1.0) -> pd.DataFrame:
+                      prefix_fraud_rate: float, alpha: float = 1.0,
+                      drop_partial: bool = True) -> pd.DataFrame:
     """Per chunk: precision, recall and F1 at a threshold equal to the
     previous chunk's score quantile that matches the alert budget.
     The first chunk has no previous chunk and is left out."""
     rows = {}
     prev = None
-    for start, g in records.groupby(chunk_index(records, chunk), sort=True):
+    for start, g in iter_chunks(records, chunk, drop_partial):
         if prev is not None:
             k_prev = alert_budget(prefix_fraud_rate, len(prev), alpha)
             thr = np.quantile(prev["score"], 1 - k_prev / len(prev))
-            alert = g["score"] > thr
+            # Scores equal to the threshold alert with the probability that
+            # gives k_prev alerts on the previous chunk (random tie-break).
+            prev_above = int((prev["score"] > thr).sum())
+            prev_at = int((prev["score"] == thr).sum())
+            q = min(1.0, max(0.0, (k_prev - prev_above) / prev_at)) if prev_at else 0.0
+            weight = (g["score"] > thr) + q * (g["score"] == thr)
             y = g[LABEL_COL] == 1
-            tp = int((alert & y).sum())
-            precision = tp / alert.sum() if alert.sum() else 0.0
+            alerts = float(weight.sum())
+            tp = float(weight[y].sum())
+            precision = tp / alerts if alerts else 0.0
             recall = tp / y.sum() if y.sum() else np.nan
             f1 = (2 * precision * recall / (precision + recall)
                   if recall == recall and precision + recall > 0 else 0.0)
-            rows[start] = {"threshold": thr, "alerts": int(alert.sum()),
+            rows[start] = {"threshold": thr, "alerts": alerts,
                            "precision": precision, "recall": recall, "f1": f1}
         prev = g
     return pd.DataFrame.from_dict(rows, orient="index")
 
 
 def windowed_pr_auc(records: pd.DataFrame, chunk: pd.Timedelta,
-                    min_frauds: int = 30) -> pd.DataFrame:
+                    min_frauds: int = 30, drop_partial: bool = True) -> pd.DataFrame:
     """AUC-PR per window. Consecutive chunks are merged until a window has
     at least `min_frauds` frauds; a short tail is dropped."""
     rows = []
     buf: list[pd.DataFrame] = []
-    for start, g in records.groupby(chunk_index(records, chunk), sort=True):
+    for start, g in iter_chunks(records, chunk, drop_partial):
         buf.append(g)
         w = pd.concat(buf)
         n_fraud = int(w[LABEL_COL].sum())
@@ -207,6 +260,9 @@ def windowed_pr_auc(records: pd.DataFrame, chunk: pd.Timedelta,
     return pd.DataFrame(rows)
 
 
+MIN_CI_CHUNKS = 10
+
+
 def block_bootstrap_ci(values, block_len: int | None = None, n_boot: int = 2000,
                        level: float = 0.95, seed: int = 0) -> tuple[float, float, float]:
     """Mean and moving-block bootstrap CI of a series of per-chunk values.
@@ -214,11 +270,19 @@ def block_bootstrap_ci(values, block_len: int | None = None, n_boot: int = 2000,
     Blocks of consecutive chunks keep their time dependence. For a paired
     comparison pass the per-chunk differences (online - batch).
     block_len defaults to round(n ** (1/3)).
+
+    With fewer than MIN_CI_CHUNKS values there are too few distinct block
+    resamples for a meaningful interval (4 chunks with blocks of 2 give
+    only 3 blocks), so a warning is raised and the CI should not be
+    reported; summarize() marks it with ci_reliable = False.
     """
     x = np.asarray(pd.Series(values).dropna(), dtype=float)
     n = len(x)
     if n == 0:
         return (np.nan, np.nan, np.nan)
+    if n < MIN_CI_CHUNKS:
+        warnings.warn(f"bootstrap CI from only {n} chunks is not reliable "
+                      f"(need {MIN_CI_CHUNKS})", stacklevel=2)
     b = block_len or max(1, round(n ** (1 / 3)))
     rng = np.random.default_rng(seed)
     n_blocks = math.ceil(n / b)
@@ -245,17 +309,20 @@ def cost_summary(records: pd.DataFrame) -> dict:
 
 
 def summarize(records: pd.DataFrame, chunk: pd.Timedelta, prefix_fraud_rate: float,
-              alpha: float = 1.0, min_frauds: int = 30) -> dict:
+              alpha: float = 1.0, min_frauds: int = 30, drop_partial: bool = True) -> dict:
     """Headline numbers for one run. Pass only the segment to report
     (e.g. the suffix) and the fraud rate measured on the prefix."""
-    prk = precision_recall_at_k(records, chunk, prefix_fraud_rate, alpha)
-    thr = threshold_metrics(records, chunk, prefix_fraud_rate, alpha)
-    auc = windowed_pr_auc(records, chunk, min_frauds)
+    prk = precision_recall_at_k(records, chunk, prefix_fraud_rate, alpha, drop_partial)
+    thr = threshold_metrics(records, chunk, prefix_fraud_rate, alpha, drop_partial)
+    auc = windowed_pr_auc(records, chunk, min_frauds, drop_partial)
     out = {"n_transactions": len(records), "fraud_rate": float(records[LABEL_COL].mean()),
-           "n_chunks": len(prk)}
+           "n_chunks": len(prk), "ci_reliable": len(prk) >= MIN_CI_CHUNKS,
+           "tied_at_k": int(prk["tied"].max()) if len(prk) else 0}
     for name, series in [("precision@k", prk["precision"]), ("recall@k", prk["recall"]),
                          ("pr_auc", auc["pr_auc"] if len(auc) else [])]:
-        mean, lo, hi = block_bootstrap_ci(series)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")  # reported once via ci_reliable
+            mean, lo, hi = block_bootstrap_ci(series)
         out[name], out[f"{name}_ci_low"], out[f"{name}_ci_high"] = mean, lo, hi
     for name in ["precision", "recall", "f1"]:
         out[f"threshold_{name}"] = float(thr[name].mean()) if len(thr) else float("nan")
@@ -263,3 +330,37 @@ def summarize(records: pd.DataFrame, chunk: pd.Timedelta, prefix_fraud_rate: flo
     out.update({k: records.attrs.get(k) for k in
                 ["labels_learned", "fraud_labels_learned", "noisy_labels_learned"]})
     return out
+
+
+def holm(pvalues) -> np.ndarray:
+    """Holm-Bonferroni adjusted p-values, in the input order."""
+    p = np.asarray(pvalues, dtype=float)
+    m = len(p)
+    order = np.argsort(p)
+    adjusted = np.empty(m)
+    running = 0.0
+    for rank, i in enumerate(order):
+        running = max(running, min(1.0, (m - rank) * p[i]))
+        adjusted[i] = running
+    return adjusted
+
+
+def paired_comparison(a: pd.Series, b: pd.Series, margin: float, **ci_kwargs) -> dict:
+    """Compare two models on the same chunks (protocol, Section 5).
+
+    a, b: per-chunk metric (e.g. Pr@k) indexed by chunk start, higher is
+    better; a is the candidate (online), b the reference (batch).
+    Returns the mean difference a - b with its block-bootstrap CI, the
+    two-sided Wilcoxon signed-rank p-value over chunks, and whether a is
+    non-inferior to b: the lower CI bound of a - b is above -margin.
+    Apply holm() to the p-values of all comparisons in a table.
+    """
+    from scipy.stats import wilcoxon
+
+    pair = pd.concat({"a": a, "b": b}, axis=1, join="inner").dropna()
+    diff = pair["a"] - pair["b"]
+    mean, lo, hi = block_bootstrap_ci(diff, **ci_kwargs)
+    p = float(wilcoxon(diff).pvalue) if (diff != 0).any() else 1.0
+    return {"n_chunks": len(diff), "mean_diff": mean, "ci_low": lo, "ci_high": hi,
+            "p_wilcoxon": p, "non_inferior": bool(lo > -margin),
+            "ci_reliable": len(diff) >= MIN_CI_CHUNKS}

@@ -82,6 +82,15 @@ def protocol_splits(df: pd.DataFrame, tuning: float = 0.2, prefix: float = 0.5) 
     )
 
 
+def protocol_delay(df: pd.DataFrame, factor: float = 0.12,
+                   unit: pd.Timedelta = pd.Timedelta(hours=1)) -> pd.Timedelta:
+    """Confirmation period D = factor * length of the 50% prefix, rounded to
+    `unit` (protocol, Section 2). Call it on the data actually used, e.g.
+    PaySim after tail trimming."""
+    s = protocol_splits(df)
+    return max(unit, ((s.t0 - s.start) * factor).round(unit))
+
+
 def segment(df: pd.DataFrame, splits: Splits, name: str) -> pd.DataFrame:
     """Rows of one segment: 'tuning' [start, t20), 'dev' [t20, t0),
     'prefix' [start, t0) or 'suffix' [t0, end]."""

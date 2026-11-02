@@ -55,12 +55,13 @@ pytest
 ```python
 from river import tree
 from fraudstream.datasets import CONFIGS, load_paysim
-from fraudstream.labels import add_protocol_labels, protocol_splits, segment
+from fraudstream.labels import add_protocol_labels, protocol_delay, protocol_splits, segment
 from fraudstream.evaluation import prequential, summarize
 
 cfg = CONFIGS["paysim"]
 df, features = load_paysim("data/paysim.csv")
-df = add_protocol_labels(df, cfg.delay)            # LABEL_AVAILABLE_AT, OBSERVED_LABEL
+delay = protocol_delay(df)                          # D = 0.12 x prefix, ~28 h after trimming
+df = add_protocol_labels(df, delay)                 # LABEL_AVAILABLE_AT, OBSERVED_LABEL
 splits = protocol_splits(df)
 prefix_rate = segment(df, splits, "prefix").TX_FRAUD.mean()
 

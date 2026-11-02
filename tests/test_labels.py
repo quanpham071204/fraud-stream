@@ -2,7 +2,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from fraudstream.labels import add_protocol_labels, matured, protocol_splits, segment
+from fraudstream.labels import add_protocol_labels, matured, protocol_delay, protocol_splits, segment
 
 D = pd.Timedelta(days=7)
 
@@ -58,3 +58,10 @@ def test_matured_rows_have_all_labels_by_cutoff(stream):
     m = matured(stream, s.t0, D)
     assert (m.LABEL_AVAILABLE_AT <= s.t0).all()
     assert m.TX_DATETIME.max() < s.t0 - D
+
+
+def test_protocol_delay_scales_with_prefix():
+    # 20 days of hourly transactions: prefix = 10 days, D = 0.12 * 240 h = 28.8 h -> 29 h.
+    df = pd.DataFrame({"TX_DATETIME": pd.date_range("2026-01-01", periods=480, freq="h"),
+                       "TX_FRAUD": 0})
+    assert protocol_delay(df) == pd.Timedelta(hours=29)
