@@ -171,6 +171,8 @@ def alert_budget(prefix_fraud_rate: float, chunk_size: int, alpha: float = 1.0) 
 def expected_hits_at_k(scores: np.ndarray, labels: np.ndarray, k: int) -> tuple[float, int]:
     """Expected frauds among the top k under a random tie-break, and the
     number of transactions tied at the k-th score."""
+    # A NaN score would never compare equal to the cut; rank it last.
+    scores = np.nan_to_num(np.asarray(scores, dtype=float), nan=-np.inf)
     k = min(k, len(scores))
     if k == 0:
         return 0.0, 0

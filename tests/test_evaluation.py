@@ -211,3 +211,8 @@ def test_threshold_ties_alert_in_expectation():
     row = threshold_metrics(rec, DAY, prefix_fraud_rate=0.25, drop_partial=False).iloc[0]
     assert row["alerts"] == pytest.approx(1.0)
     assert row["precision"] == pytest.approx(0.25) and row["recall"] == pytest.approx(0.25)
+
+
+def test_nan_scores_rank_last():
+    hits, _ = expected_hits_at_k(np.array([np.nan, 0.9, 0.1]), np.array([0, 1, 0]), 1)
+    assert hits == pytest.approx(1.0)
