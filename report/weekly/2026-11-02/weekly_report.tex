@@ -70,9 +70,20 @@ Tests & 29 $\rightarrow$ 42 unit tests, all passing (Fig.~\ref{fig:log}). \\
 Status: PR \#1 is merged into \texttt{main}; PRs \#2--\#5 are open drafts waiting for review (\#3 and \#5 are stacked on \#2).
 
 \subsection*{1.2 T\^on V\~inh -- HAT variants, Optuna, baselines}
-\vinhbox{section 1.2}{Describe the work of this week in the same table format: (i) \texttt{run\_hat\_defaults.py} on \texttt{vinh/hat-models};
-(ii) the Optuna script (search space, objective, number of trials, data fraction, seeds), and push it to the repository;
-(iii) any progress on ARF and Static/Batch XGBoost in the shared event loop.}
+\begin{tabularx}{\linewidth}{@{}p{3.3cm}X@{}}
+\toprule
+Item & Result \\
+\midrule
+HAT variants &
+Implemented \texttt{run\_hat\_defaults.py} to evaluate three HAT configurations: information gain with adaptive Naive Bayes leaves, Gini with majority-class leaves, and Hellinger with adaptive Naive Bayes leaves. Initial runs helped inspect model performance and identify evaluation issues. \\
+Optuna tuning &
+Developed \texttt{tune\_hat.py} for hyperparameter selection on the development segment. The search includes \texttt{grace\_period}, \texttt{delta}, \texttt{tau}, and \texttt{nb\_threshold} where applicable. The split criterion and leaf prediction method are fixed for each variant. Runs use \texttt{fraction=1.0}, model seed 42, and label seed 0. The objective is mean daily Pr@$k$ on dev. \\
+Experiment tracking &
+Collected outputs from Optuna v3 and v4 studies. Completed trial counts, best development scores, selected parameters, and runtime. \\
+Other work &
+Investigate the discrepancy between the earlier v3 score and corrected-pipeline reruns. \\
+\bottomrule
+\end{tabularx}
 
 %======================================================================
 \section{Theory background}
@@ -197,9 +208,83 @@ post-drift Pr@$k$ did not improve consistently (differences of $\pm$0.02--0.07).
 so this setting is a dataset-dependent trade-off to report, not a fix.
 
 \subsection*{3.5 Optuna tuning (V\~inh)}
-\vinhbox{section 3.5}{Table of the Optuna v3 and v4 studies: for each variant, the number of trials, the best dev Pr@$k$, the best parameters, the seed and the runtime, plus one figure (the trial history or a screenshot of the log).
-\textbf{Open issue to resolve before the numbers are used:} the v3 log shows info-gain/NBA trial 0 at dev Pr@$k=0.0559$ (seed 42, 4 chunks), but re-running info-gain/NBA with the default settings and the corrected pipeline gives 0.001--0.006 on seeds 0--4.
-Please send the exact command, commit, data file and seed of trial 0 so the two runs can be compared.}
+\begin{sloppypar}
+The v3 and v4 studies each completed 30 trials per variant (90 per version),
+with HAT seed 42. Table~\ref{tab:optuna-results} summarizes the reported
+development scores; Table~\ref{tab:optuna-params} lists the selected settings.
+Trial numbers are Optuna indices starting at zero. These are development-stage
+selection results, separate from the multi-seed suffix results in Section 3.2.
+
+\begin{center}
+\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}llrrrrrr@{}}
+\toprule
+Version & Variant & Trials & Best trial & Default Pr@$k$ & Best Pr@$k$ & $\Delta$ Pr@$k$ & Recall@$k$ \\
+\midrule
+v3 & Info gain/NBA & 30 & 0 & 0.05592 & 0.05592 & 0.00000 & 0.08348 \\
+v3 & Gini/MC & 30 & 29 & 0.06709 & 0.07052 & +0.00343 & 0.10619 \\
+v3 & Hellinger/NBA & 30 & 7 & 0.05130 & 0.06219 & +0.01089 & 0.09177 \\
+\midrule
+v4 & Info gain/NBA & 30 & 27 & 0.00233 & 0.03181 & +0.02948 & 0.04499 \\
+v4 & Gini/MC & 30 & 9 & 0.00167 & 0.05618 & +0.05452 & 0.07379 \\
+v4 & Hellinger/NBA & 30 & 27 & 0.00236 & 0.02100 & +0.01864 & 0.02964 \\
+\bottomrule
+\end{tabular}
+\captionof{table}{Optuna development results (v4: summary CSV; v3: run log, see note).}
+\label{tab:optuna-results}
+\end{center}
+{\footnotesize All scores use the 0--1 scale. $\Delta$ Pr@$k$ is the absolute
+difference between the selected and default scores within the same study.
+Recall@$k$ belongs to the configuration selected by Pr@$k$, rather than a
+separate recall-maximizing trial. All six rows have \texttt{ci\_reliable=False};
+the CSV confidence-interval fields are empty and are not reported as zero.}
+
+\begin{center}
+\small
+\setlength{\tabcolsep}{7pt}
+\begin{tabular}{@{}llrrrr@{}}
+\toprule
+Version & Variant & \texttt{grace\_period} & $\delta_{\mathrm{split}}$ & $\tau$ & \texttt{nb\_threshold} \\
+\midrule
+v3 & Info gain/NBA & 200 & $1.00\times10^{-7}$ & 0.05000 & 0 \\
+v3 & Gini/MC & 200 & $9.79\times10^{-9}$ & 0.04232 & -- \\
+v3 & Hellinger/NBA & 500 & $1.56\times10^{-8}$ & 0.01050 & 0 \\
+\midrule
+v4 & Info gain/NBA & 1000 & $4.89\times10^{-6}$ & 0.05204 & 0 \\
+v4 & Gini/MC & 1000 & $4.25\times10^{-8}$ & 0.08459 & -- \\
+v4 & Hellinger/NBA & 500 & $1.53\times10^{-6}$ & 0.02412 & 100 \\
+\bottomrule
+\end{tabular}
+\captionof{table}{Selected hyperparameters (rounded for presentation).}
+\label{tab:optuna-params}
+\end{center}
+{\footnotesize \texttt{nb\_threshold} is not applicable to MC leaves (the CSV
+stores 0 for Gini). The v4 CSV records label seed 0 and
+\texttt{max\_share\_to\_split}$=1.0$. The v3 summary CSV received is identical to the v4 file, so the v3 rows
+are taken from the v3 run log.
+Exact parameter values are retained in the source CSVs.}
+
+\textbf{Version differences.}
+Per the pushed \texttt{tune\_hat.py} history, both versions compute $D$ with \texttt{protocol\_delay} (28\,h)
+and break ties in expectation. They differ in two settings: v3 draws the delayed labels with the HAT seed
+(label seed 42) and keeps River's \texttt{max\_share\_to\_split}$=0.99$; v4 fixes label seed 0 and
+\texttt{max\_share\_to\_split}$=1.0$. The re-evaluations in \S3.2 use label seed 0. The 0.056 versus
+0.001--0.006 gap for info-gain/NBA is therefore most likely the label seed, i.e.\ which labels are delayed or
+unreported; a controlled rerun is planned for next week.
+
+\textbf{Conclusion and limitations.}
+Gini/MC has the highest selected development Pr@$k$ within each version.
+In v3, the default Info gain/NBA trial remains the best observed trial;
+in v4, all three selected configurations score above their respective defaults.
+These are descriptive findings on the selection data, using one HAT seed and
+four daily development chunks, and do not establish generalization or
+statistical significance. The large change in default scores between versions
+must not be interpreted as a tuning gain. We retain v3 as a historical record and v4 as the
+updated experimental setup. The \texttt{elapsed\_s} fields are not presented as
+total tuning time because their scope has not been verified; study-level
+runtime requires the full trial timestamps or run logs.
+\end{sloppypar}
 
 \begin{figure}[h]
 \centering
@@ -222,7 +307,9 @@ Implement the H1 tables ($\delta$ from Eq.~(1), paired tests with Holm) as soon 
 Run the alternate-subtree swap test of \texttt{PerClassHAT} and evaluate it on PaySim.
 Run the same pipeline on ULB (3-hour chunks). \\
 T\^on V\~inh &
-\vinhbox{plan}{Planned items, e.g.\ Static/Batch XGBoost (expanding and sliding) and ARF in the shared event loop with the per-chunk CSV output; Optuna re-run on the corrected pipeline with several seeds; resolving the 0.056 discrepancy.} \\
+Finalize and push the tuning scripts, together with configuration files and trial summaries needed to reproduce the reported studies.
+Integrate ARF into the shared online evaluation loop.
+Implement Static and Batch XGBoost using only labels available at each training cutoff, with the same evaluation chunks and alert-budget definition used for HAT.\\
 Both & One in-person meeting with anh Ki\^en (Mon/Wed/Fri); next weekly report on 9 November. \\
 \bottomrule
 \end{tabularx}
