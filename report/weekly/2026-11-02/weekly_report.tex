@@ -10,6 +10,8 @@
 \usepackage{titlesec}
 \usepackage[hidelinks]{hyperref}
 \usepackage{caption}
+\usepackage{tikz}
+\usetikzlibrary{calc}
 \captionsetup{font=small,labelfont=bf,skip=3pt}
 \setlist{nosep,leftmargin=1.3em}
 \titleformat{\section}{\large\bfseries}{\thesection.}{0.5em}{}
@@ -22,14 +24,53 @@
 \definecolor{todoframe}{HTML}{BF9000}
 \newcommand{\vinhbox}[2]{%
   \par\noindent\fcolorbox{todoframe}{todo}{\parbox{\dimexpr\linewidth-2\fboxsep-2\fboxrule}{\small
-  \textbf{[To be completed by T\^on V\~inh: #1]}\\ #2}}\par}
+  \textbf{[To be completed by Nguy\~{\^e}n T\^on V\~inh: #1]}\\ #2}}\par}
 \newcolumntype{L}{>{\raggedright\arraybackslash}X}
 
 \begin{document}
 
+\begin{titlepage}
+\begin{tikzpicture}[remember picture,overlay,line width=0.4pt]
+  \draw ($(current page.north west)+(2.2,-2.0)$) -- ++(0,-0.6) ($(current page.north west)+(2.2,-2.0)$) -- ++(-0.6,0);
+  \draw ($(current page.north east)+(-2.2,-2.0)$) -- ++(0,-0.6) ($(current page.north east)+(-2.2,-2.0)$) -- ++(0.6,0);
+  \draw ($(current page.south west)+(2.2,2.0)$) -- ++(0,0.6) ($(current page.south west)+(2.2,2.0)$) -- ++(-0.6,0);
+  \draw ($(current page.south east)+(-2.2,2.0)$) -- ++(0,0.6) ($(current page.south east)+(-2.2,2.0)$) -- ++(0.6,0);
+\end{tikzpicture}
+\centering
+\vspace*{1.2cm}
+{\large\bfseries VIETNAM NATIONAL UNIVERSITY -- HO CHI MINH CITY\par}
+\vspace{0.5cm}
+{\large\bfseries HO CHI MINH CITY UNIVERSITY OF TECHNOLOGY\par}
+\vspace{0.3cm}
+{\large $\diamond$\,$\bullet$\,$\diamond$\par}
+\vspace{0.8cm}
+\includegraphics[width=4.6cm]{fig/hcmut_logo.png}\par
+\vspace{1.2cm}
+{\large\bfseries MULTIDISCIPLINARY PROJECT -- SEMESTER 261\par}
+\vspace{0.5cm}
+{\large\bfseries\color[HTML]{00B0F0} WEEKLY PROGRESS REPORT (27 OCTOBER -- 2 NOVEMBER 2026)\par}
+\vspace{0.25cm}
+{\large\bfseries\color[HTML]{E00000} ONLINE MACHINE LEARNING ON TRANSACTION STREAMS\\[2pt] FOR CREDIT CARD FRAUD DETECTION\par}
+\vspace{0.9cm}
+{\large\bfseries GROUP 8 -- CREDIT CARD FRAUD\par}
+\vspace{0.2cm}
+{\large\bfseries SUPERVISORS: NGUY\~{\^E}N TRUNG KI\^EN, PH\d{A}M HO\`ANG ANH\par}
+\vspace{1.0cm}
+\renewcommand{\arraystretch}{1.35}
+\begin{tabular}{|>{\centering\arraybackslash}p{1.6cm}|>{\centering\arraybackslash}p{7.2cm}|>{\centering\arraybackslash}p{3.4cm}|}
+\hline
+\textbf{No.} & \textbf{Full name} & \textbf{Student ID}\\\hline
+1 & Ph\d{a}m Anh Qu\^an & 2353011\\\hline
+2 & Nguy\~{\^e}n T\^on V\~inh & \\\hline
+\end{tabular}
+\vfill
+{\large Ho Chi Minh City, 2 November 2026\par}
+\vspace*{1.0cm}
+\end{titlepage}
+\setcounter{page}{1}
+
 {\Large\bfseries Weekly Progress Report -- Group 8 (Credit Card Fraud)}\\[2pt]
-Multidisciplinary Project, Semester 261 \textperiodcentered{} Members: Ph\d{a}m Anh Qu\^an, T\^on V\~inh \textperiodcentered{} To: anh Ki\^en\\
-Reporting period: 27 October -- 2 November 2026 \textperiodcentered{} Written: 2 November 2026\\ Repository: \texttt{quanpham071204/fraud-stream}
+Reporting period: 27 October -- 2 November 2026 \textperiodcentered{} Repository: \texttt{quanpham071204/fraud-stream}
 
 \medskip
 \noindent\fbox{\parbox{\dimexpr\linewidth-2\fboxsep-2\fboxrule}{\small
@@ -67,9 +108,9 @@ Tests & 29 $\rightarrow$ 42 unit tests, all passing (Fig.~\ref{fig:log}). \\
 \bottomrule
 \end{tabularx}
 
-Status: PR \#1 is merged into \texttt{main}; PRs \#2--\#5 are open drafts waiting for review (\#3 and \#5 are stacked on \#2).
+Status (end of 2 November): PRs \#1 and \#2 are merged into \texttt{main}; \#3 is merged into \texttt{vinh/hat-models}; \#5 (stacked on it) and \#4 are open.
 
-\subsection*{1.2 T\^on V\~inh -- HAT variants, Optuna, baselines}
+\subsection*{1.2 Nguy\~{\^e}n T\^on V\~inh -- HAT variants, Optuna, baselines}
 \begin{tabularx}{\linewidth}{@{}p{3.3cm}X@{}}
 \toprule
 Item & Result \\
@@ -300,13 +341,13 @@ runtime requires the full trial timestamps or run logs.
 Member & Tasks \\
 \midrule
 Ph\d{a}m Anh Qu\^an &
-Merge PRs \#2, \#3 and \#5 after review.
+Merge PR \#5 and bring \texttt{vinh/hat-models} into \texttt{main}.
 Run an ablation without \texttt{hour\_of\_day} to measure how much of each model's daily score comes from the night artefact.
 Add GaussianNB as an online baseline in the shared tables.
 Implement the H1 tables ($\delta$ from Eq.~(1), paired tests with Holm) as soon as the batch and static runs exist.
 Run the alternate-subtree swap test of \texttt{PerClassHAT} and evaluate it on PaySim.
 Run the same pipeline on ULB (3-hour chunks). \\
-T\^on V\~inh &
+Nguy\~{\^e}n T\^on V\~inh &
 Finalize and push the tuning scripts, together with configuration files and trial summaries needed to reproduce the reported studies.
 Integrate ARF into the shared online evaluation loop.
 Implement Static and Batch XGBoost using only labels available at each training cutoff, with the same evaluation chunks and alert-budget definition used for HAT.\\
