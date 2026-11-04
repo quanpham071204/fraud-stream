@@ -72,6 +72,18 @@ print(summarize(segment(records, splits, "suffix"), cfg.chunk, prefix_rate))
 
 `summarize` reports Pr@k and Recall@k per chunk (k = alpha x prefix fraud rate x chunk size), AUC-PR per window with at least 30 frauds, block-bootstrap confidence intervals, threshold-based precision/recall/F1, latency p50/p95/p99, update time, throughput, and how many labels (true, fraud, noisy) the model learned from.
 
+### Chunk length: primary 1 day, sensitivity 6 hours (PaySim)
+
+H1 is decided on 1-day chunks (`cfg.chunk`). 6-hour chunks (`cfg.sensitivity_chunks`, about 33 in the suffix) are a sensitivity analysis only; the two need not agree, and with too few informative chunks the result is reported as inconclusive. The same prequential records are scored again with the shorter chunk:
+
+```python
+six = cfg.sensitivity_chunks[0]
+print(summarize(segment(records, splits, "suffix"), six, prefix_rate))   # adds lift@k, n_informative
+# compare_at_chunk(online_suffix, batch_suffix, six, prefix_rate, margin, metric="lift")
+```
+
+PaySim has almost no genuine transactions between 03:00 and 09:00 while fraud continues, so that 6-hour chunk holds ~70 transactions, nearly all fraud, and k = 1: Pr@k is 1 for any model. Such chunks are flagged `informative = False` (k < 10 or fraud rate > 50%) and left out; lift = Pr@k / chunk fraud rate (1 = random) is reported next to Pr@k, and the bootstrap resamples whole days (a day can keep 2-4 chunks after the filter). `protocol_margin` derives delta on dev with protocol Eq. 1 for any chunk length and metric. `scripts/compare_hat_paysim.py` writes both chunk lengths and a per-chunk CSV; `scripts/sensitivity_report.py` turns that into paired comparison tables.
+
 The synthetic generator (`generate_stream`, drift presets `none`, `fraud_adapts`, `holiday`, `new_attack`) stays available as a supplementary scenario; see `notebooks/01_end_to_end_demo.ipynb`.
 
 ## Conventions
