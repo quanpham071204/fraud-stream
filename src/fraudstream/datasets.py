@@ -24,11 +24,17 @@ class DatasetConfig:
                                  # after trimming use labels.protocol_delay(df)
     chunk: pd.Timedelta          # evaluation chunk
     retrain_every: pd.Timedelta  # batch retraining schedule
+    # Shorter evaluation chunks for sensitivity analysis only; `chunk`
+    # stays the primary protocol and decides H1. Retraining is unchanged.
+    sensitivity_chunks: tuple[pd.Timedelta, ...] = ()
 
 
 CONFIGS = {
     "ulb": DatasetConfig(pd.Timedelta(hours=3), pd.Timedelta(hours=3), pd.Timedelta(hours=3)),
-    "paysim": DatasetConfig(pd.Timedelta(hours=48), pd.Timedelta(days=1), pd.Timedelta(days=1)),
+    # PaySim: 1-day chunks are primary (8 in the trimmed suffix); 6-hour
+    # chunks (~33) are a sensitivity check (advisor, 2026-11-02).
+    "paysim": DatasetConfig(pd.Timedelta(hours=48), pd.Timedelta(days=1), pd.Timedelta(days=1),
+                            sensitivity_chunks=(pd.Timedelta(hours=6),)),
 }
 
 
