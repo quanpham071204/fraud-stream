@@ -20,14 +20,17 @@ import argparse
 import itertools
 import os
 import re
+import time
 from concurrent.futures import ProcessPoolExecutor, as_completed
 
 import pandas as pd
-from river import naive_bayes, tree
+from river import forest, naive_bayes, tree
 
 from fraudstream.datasets import CONFIGS, load_paysim
 from fraudstream.evaluation import precision_recall_at_k, prequential, windowed_pr_auc
-from fraudstream.labels import add_protocol_labels, protocol_delay, protocol_splits, segment
+from fraudstream.labels import (
+    OBSERVED_COL, TIME_COL, add_protocol_labels, matured, protocol_delay, protocol_splits, segment,
+)
 
 HAT_VARIANTS = {
     "info_gain_nba": dict(split_criterion="info_gain", leaf_prediction="nba"),
@@ -48,6 +51,10 @@ TUNED_V4 = {
 
 def configs(seeds):
     yield "gaussian_nb", None, 0
+    for seed in seeds:
+        yield "arf", "arf", seed
+        yield "xgb_static", "xgb_static", seed
+        yield "xgb_batch", "xgb_batch", seed
     for (name, params), share, seed in itertools.product(HAT_VARIANTS.items(), [0.99, 1.0], seeds):
         yield f"hat_{name}_share{share}", dict(params, max_share_to_split=share), seed
     for (name, tuned), seed in itertools.product(TUNED_V4.items(), seeds):
@@ -55,6 +62,8 @@ def configs(seeds):
 
 
 def make_model(params, seed):
+    if params == "arf":
+        return forest.ARFClassifier(seed=seed)
     if params is None:
         return naive_bayes.GaussianNB()
     # River 0.26 divides by zero in its periodic memory estimate once the
@@ -63,14 +72,54 @@ def make_model(params, seed):
     return tree.HoeffdingAdaptiveTreeClassifier(**params, seed=seed, memory_estimate_period=10**9)
 
 
+def xgb_records(df, features, splits, delay, seed, *, batch):
+    from xgboost import XGBClassifier
+
+    started = time.perf_counter()
+    records = []
+    retrain_every = CONFIGS["paysim"].retrain_every
+    for name, start in (("dev", splits.t20), ("suffix", splits.t0)):
+        part = segment(df, splits, name)
+        if part.empty:
+            continue
+        times = part[TIME_COL]
+        if batch:
+            windows = part.groupby((times - start) // retrain_every, sort=True)
+        else:
+            windows = [(0, part)]
+        for index, window in windows:
+            cutoff = start + index * retrain_every
+            train = matured(df, cutoff, delay)
+            labels = train[OBSERVED_COL]
+            scored = window[["TRANSACTION_ID", TIME_COL, "TX_FRAUD"]].copy()
+            if labels.nunique() < 2:
+                # A binary classifier cannot be fitted before both classes arrive.
+                scored["score"] = float(labels.iloc[0]) if len(labels) else 0.0
+            else:
+                model = XGBClassifier(
+                    objective="binary:logistic", tree_method="hist",
+                    random_state=seed, n_jobs=1,
+                )
+                model.fit(train[features], labels)
+                scored["score"] = model.predict_proba(window[features])[:, 1]
+            records.append(scored)
+    result = pd.concat(records, ignore_index=True)
+    result.attrs["elapsed_s"] = time.perf_counter() - started
+    return result
+
+
 _DATA = {}
 
 
 def run(job):
     name, params, seed = job
     df, features, splits, prefix_rate = _DATA["df"], _DATA["features"], _DATA["splits"], _DATA["rate"]
-    model = make_model(params, seed)
-    rec = prequential(df, model, features)
+    model = None
+    if name in ("xgb_static", "xgb_batch"):
+        rec = xgb_records(df, features, splits, _DATA["delay"], seed, batch=name == "xgb_batch")
+    else:
+        model = make_model(params, seed)
+        rec = prequential(df, model, features)
     cfg = CONFIGS["paysim"]
     rows, chunk_rows = [], []
     for seg in ["dev", "suffix"]:
@@ -110,7 +159,7 @@ def init(data_path):
     delay = protocol_delay(df)
     df = add_protocol_labels(df, delay, seed=0)
     splits = protocol_splits(df)
-    _DATA.update(df=df, features=features, splits=splits,
+    _DATA.update(df=df, features=features, splits=splits, delay=delay,
                  rate=float(segment(df, splits, "prefix")["TX_FRAUD"].mean()))
 
 
@@ -120,8 +169,8 @@ def main():
     p.add_argument("--out", default="results/compare_hat_paysim.csv")
     p.add_argument("--chunks-out", default=None,
                    help="per-chunk CSV (default: --out with _chunks before .csv)")
-    p.add_argument("--configs", default=".*",
-                   help="regex on configuration names, e.g. 'gaussian_nb|share0.99'")
+    p.add_argument("--configs", default=r"^(?!xgb_)",
+                   help="regex on configuration names, e.g. '^xgb_(static|batch)$'")
     p.add_argument("--seeds", type=int, default=5)
     p.add_argument("--workers", type=int, default=os.cpu_count())
     args = p.parse_args()
