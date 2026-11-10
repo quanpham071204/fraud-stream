@@ -12,10 +12,12 @@ list of feature columns. Settings per dataset follow protocol Table 3.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Iterable
 
 import pandas as pd
 
 ORIGIN = pd.Timestamp("2020-01-01")
+PAYSIM_FEATURES = ["TX_AMOUNT", "is_transfer", "hour_of_day"]
 
 
 @dataclass(frozen=True)
@@ -36,6 +38,20 @@ CONFIGS = {
     "paysim": DatasetConfig(pd.Timedelta(hours=48), pd.Timedelta(days=1), pd.Timedelta(days=1),
                             sensitivity_chunks=(pd.Timedelta(hours=6),)),
 }
+
+
+def select_features(features: list[str], drop: Iterable[str] = ()) -> list[str]:
+    """Feature list without the columns in `drop`, order kept (ablation,
+    e.g. drop=["hour_of_day"] on PaySim). Unknown names and an empty
+    result are errors, so a typo cannot silently run the full feature set."""
+    drop = [d for d in drop if d]
+    unknown = sorted(set(drop) - set(features))
+    if unknown:
+        raise ValueError(f"unknown features to drop: {unknown}; available: {features}")
+    kept = [f for f in features if f not in set(drop)]
+    if not kept:
+        raise ValueError("dropping every feature leaves nothing to learn from")
+    return kept
 
 
 def load_ulb(path: str = "data/creditcard.csv") -> tuple[pd.DataFrame, list[str]]:
@@ -90,5 +106,5 @@ def load_paysim(path: str = "data/paysim.csv", trim_tail: bool = True
         "is_transfer": (raw["type"] == "TRANSFER").astype(int),
         "hour_of_day": raw["step"] % 24,
     })
-    features = ["TX_AMOUNT", "is_transfer", "hour_of_day"]
+    features = list(PAYSIM_FEATURES)
     return df.sort_values("TX_DATETIME", kind="stable").reset_index(drop=True), features

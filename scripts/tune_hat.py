@@ -41,6 +41,7 @@ from fraudstream.evaluation import (
 from fraudstream.labels import (
     add_protocol_labels, protocol_delay, protocol_splits, segment,
 )
+from fraudstream.tuning import assert_no_suffix
 
 
 VARIANTS = {
@@ -109,6 +110,7 @@ def make_objective(prefix, features, splits, chunk, rate, args, variant, folder)
             f"Loop exceeded configured {args.slow_trial_seconds:g}s flag; inspect runtime."
             if elapsed >= args.slow_trial_seconds else ""))
         dev_records = segment(records, splits, "dev")
+        assert_no_suffix(dev_records, splits, "dev records")  # suffix is never scored here
         chunks = precision_recall_at_k(
             dev_records, chunk, rate, alpha=args.alpha, drop_partial=True)
         if chunks.empty:
@@ -213,6 +215,8 @@ def main():
     df = add_protocol_labels(df, delay, seed=args.label_seed)
     splits = protocol_splits(df)
     prefix = segment(df, splits, "prefix").copy()
+    # Protocol: tuning sees only the 0-50% prefix; the suffix is locked.
+    assert_no_suffix(prefix, splits, "tuning prefix")
     dev = segment(prefix, splits, "dev")
     if prefix.empty or dev.empty:
         parser.error("Empty prefix/dev; use more data")

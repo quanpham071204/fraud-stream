@@ -42,3 +42,21 @@ def test_load_ulb(tmp_path):
     df, features = load_ulb(path)
     assert list(df.TX_AMOUNT) == [1.0, 3.0, 2.0]  # sorted by time
     assert len(features) == 29
+
+
+def test_select_features_drops_and_keeps_order():
+    from fraudstream.datasets import select_features
+    feats = ["TX_AMOUNT", "is_transfer", "hour_of_day"]
+    assert select_features(feats) == feats  # default: unchanged (old results stay valid)
+    assert select_features(feats, ["hour_of_day"]) == ["TX_AMOUNT", "is_transfer"]
+    assert select_features(feats, ["", "is_transfer"]) == ["TX_AMOUNT", "hour_of_day"]
+
+
+def test_select_features_rejects_typos_and_empty():
+    import pytest
+    from fraudstream.datasets import select_features
+    feats = ["TX_AMOUNT", "hour_of_day"]
+    with pytest.raises(ValueError, match="unknown"):
+        select_features(feats, ["hour"])
+    with pytest.raises(ValueError, match="nothing"):
+        select_features(feats, feats)

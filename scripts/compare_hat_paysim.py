@@ -12,6 +12,9 @@ and one row per chunk to --chunks-out (input of sensitivity_report.py).
     python scripts/compare_hat_paysim.py --data data/paysim.csv --out results/compare.csv \
         --configs "gaussian_nb|share0.99"
     python scripts/sensitivity_report.py results/compare_chunks.csv --reference gaussian_nb
+
+Ablation (advisor, 2026-11-09): --drop-features hour_of_day keeps everything
+else (labels, splits, delay, seeds) and only removes the feature.
 """
 
 from __future__ import annotations
@@ -25,7 +28,7 @@ from concurrent.futures import ProcessPoolExecutor, as_completed
 import pandas as pd
 from river import naive_bayes, tree
 
-from fraudstream.datasets import CONFIGS, load_paysim
+from fraudstream.datasets import CONFIGS, PAYSIM_FEATURES, load_paysim, select_features
 from fraudstream.evaluation import precision_recall_at_k, prequential, windowed_pr_auc
 from fraudstream.labels import add_protocol_labels, protocol_delay, protocol_splits, segment
 
@@ -105,8 +108,9 @@ def run(job):
     return rows, pd.concat(chunk_rows, ignore_index=True)
 
 
-def init(data_path):
+def init(data_path, drop_features=()):
     df, features = load_paysim(data_path)
+    features = select_features(features, drop_features)
     delay = protocol_delay(df)
     df = add_protocol_labels(df, delay, seed=0)
     splits = protocol_splits(df)
@@ -124,7 +128,15 @@ def main():
                    help="regex on configuration names, e.g. 'gaussian_nb|share0.99'")
     p.add_argument("--seeds", type=int, default=5)
     p.add_argument("--workers", type=int, default=os.cpu_count())
+    p.add_argument("--drop-features", default="",
+                   help="comma-separated features to leave out (ablation), e.g. hour_of_day; "
+                        "use a separate --out, since config names do not change")
     args = p.parse_args()
+    drop = [f.strip() for f in args.drop_features.split(",") if f.strip()]
+    try:  # fail here, not inside the worker initializer
+        select_features(PAYSIM_FEATURES, drop)
+    except ValueError as e:
+        p.error(str(e))
 
     chunks_out = args.chunks_out or re.sub(r"(\.csv)?$", "_chunks.csv", args.out, count=1)
     jobs = [j for j in configs(range(args.seeds)) if re.search(args.configs, j[0])]
@@ -134,8 +146,9 @@ def main():
         prev = pd.read_csv(args.out)
         done = set(zip(prev["config"], prev["seed"]))
     jobs = [j for j in jobs if (j[0], j[2]) not in done]
-    print(f"{len(jobs)} runs on {args.workers} workers", flush=True)
-    with ProcessPoolExecutor(args.workers, initializer=init, initargs=(args.data,)) as ex:
+    print(f"{len(jobs)} runs on {args.workers} workers"
+          + (f", without {drop}" if drop else ""), flush=True)
+    with ProcessPoolExecutor(args.workers, initializer=init, initargs=(args.data, drop)) as ex:
         for fut in as_completed([ex.submit(run, j) for j in jobs]):
             rows, chunk_rows = fut.result()
             # Per-chunk rows first, so a run counted as done in --out has them.
