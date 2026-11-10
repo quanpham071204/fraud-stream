@@ -1,0 +1,20 @@
+{
+  "csv_sha256": "16910f90577b0d981bf8ff289714510bb89bc71bff7d3f220f024e287e4eea6b",
+  "rows": 2621525,
+  "delay": "1 days 04:00:00",
+  "splits": {
+    "start": "2020-01-01 01:00:00",
+    "t20": "2020-01-06 13:00:00",
+    "t0": "2020-01-10 15:00:00",
+    "end": "2020-01-18 19:00:00"
+  },
+  "features": [
+    "TX_AMOUNT",
+    "is_transfer",
+    "hour_of_day"
+  ],
+  "river_version": "0.26.1",
+  "fraction": 1.0,
+  "track_memory": false,
+  "mode": "best"
+}

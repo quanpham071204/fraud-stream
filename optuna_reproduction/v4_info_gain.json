@@ -1,0 +1,72 @@
+{
+  "study_name": "HAT_info_gain_nba_v4",
+  "complete_trials": 30,
+  "best_trial": 27,
+  "best_dev_precision": 0.03180640702773198,
+  "default_dev_precision": 0.0023269596842248382,
+  "improvement_over_default": 0.02947944734350714,
+  "model_params": {
+    "split_criterion": "info_gain",
+    "leaf_prediction": "nba",
+    "seed": 42,
+    "max_share_to_split": 1.0,
+    "grace_period": 1000,
+    "delta": 4.888788896053342e-06,
+    "tau": 0.052037335393992135,
+    "nb_threshold": 0,
+    "memory_estimate_period": 1299656
+  },
+  "metrics": {
+    "chunk_starts": [
+      "2020-01-06 13:00:00",
+      "2020-01-07 13:00:00",
+      "2020-01-08 13:00:00",
+      "2020-01-09 13:00:00"
+    ],
+    "ci_reliable": false,
+    "constant_score_chunks": 0,
+    "elapsed_s": 191.38883079998777,
+    "fraud_labels_learned": 2324,
+    "height": 13,
+    "label_seed": 0,
+    "labels_learned": 1052810,
+    "model_params": {
+      "split_criterion": "info_gain",
+      "leaf_prediction": "nba",
+      "seed": 42,
+      "max_share_to_split": 1.0,
+      "grace_period": 1000,
+      "delta": 4.888788896053342e-06,
+      "tau": 0.052037335393992135,
+      "nb_threshold": 0,
+      "memory_estimate_period": 1299656
+    },
+    "n_chunks": 4,
+    "n_leaves": 39,
+    "peak_memory_mb": null,
+    "precision": 0.03180640702773198,
+    "precision_ci_high": null,
+    "precision_ci_low": null,
+    "precision_ci_reliable": false,
+    "recall": 0.044991581747092356,
+    "recall_ci_high": null,
+    "recall_ci_low": null,
+    "recall_ci_reliable": false,
+    "runtime_note": "",
+    "score_nunique": [
+      86923,
+      78027,
+      21959,
+      42380
+    ],
+    "slow_trial": false,
+    "tied_at_k": 12216,
+    "tied_at_k_per_chunk": [
+      14,
+      397,
+      9499,
+      12216
+    ]
+  },
+  "note": "Selected on dev; these are not final suffix test results."
+}

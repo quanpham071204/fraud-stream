@@ -1,0 +1,5 @@
+job_id,variant,kind,label_seed,hat_seed,max_share_to_split,grace_period,delta,tau,nb_threshold,precision_at_k,recall_at_k,n_chunks,ci_reliable,n_leaves,height,labels_learned,fraud_labels_learned,elapsed_s,wall_s,peak_memory_mb
+gini_default_labels42_share0.99,gini,default,42,42,0.99,200,1e-07,0.05,0,0.06709123993511099,0.10511072427359665,4,False,3,3,1052807,2323,322.0258709000191,324.5824205999961,
+gini_default_labels42_share1.0,gini,default,42,42,1.0,200,1e-07,0.05,0,0.0007908028021240286,0.0011066385329827487,4,False,5,5,1052807,2323,319.80868079999345,320.68541889998596,
+gini_default_labels0_share0.99,gini,default,0,42,0.99,200,1e-07,0.05,0,0.01170763913851139,0.01664968568796389,4,False,3,3,1052810,2324,121.43827400001464,122.49989010000718,
+gini_default_labels0_share1.0,gini,default,0,42,1.0,200,1e-07,0.05,0,0.0016675661728998256,0.0025358798573278988,4,False,5,5,1052810,2324,119.85218929999974,120.46466880000662,
