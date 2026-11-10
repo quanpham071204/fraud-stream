@@ -1,98 +1,63 @@
-# fraud-stream
+# Optuna v3–v4 Reproduction and Ablation Study
 
-Multidisciplinary Project, Group 8 (HCMUT): online machine learning on data streams for credit card fraud detection.
+This document summarizes the reproduction and controlled ablation experiments for three Hoeffding Adaptive Tree (HAT) variants evaluated on the PaySim fraud-detection dataset:
 
-Members: Phạm Anh Quân, Tôn Vĩnh.
+- **Info Gain + Naive Bayes Adaptive (NBA)**
+- **Gini + Majority Class (MC)**
+- **Hellinger + Naive Bayes Adaptive (NBA)**
 
-## Scope
+## Completed Work
 
-The project is one branch of a larger study comparing Online ML, Batch ML and Static ML under a fair evaluation (Experimental Protocol v2). This group studies **Hoeffding Adaptive Trees (HAT) under class imbalance and delayed labels**:
+- Inspected the Git changes between the historical Optuna v3 and v4 scripts, including the delayed-label random seed and `max_share_to_split` configuration.
+- Re-evaluated the saved best hyperparameter configurations for all three HAT variants from both versions (six configurations total).
+- Matched all six reproduced development-set Precision@k values to the archived results.
+- Ran a controlled 2 × 2 ablation of `label_seed` (`42` or `0`) and `max_share_to_split` (`0.99` or `1.0`) using fixed default HAT hyperparameters.
+- Verified the PaySim input SHA-256 and documented the experimental protocol and limitations.
 
-- compare the HAT variants of the protocol (info gain + NBA, Gini + MC, Hellinger + NBA);
-- test a per-class drift detector that monitors errors on fraud separately from genuine transactions;
-- compare the best HAT with ARF and Static/Batch XGBoost on Pr@k per chunk.
+## Key Results
 
-All experiments follow the protocol: PaySim as the main stream, ULB as a pipeline check, 20/30/50 split by row count, log-normal fraud label delay with 5% unreported frauds, Optuna tuning on the prefix, at least 5 seeds.
+### Saved best configurations
 
-## Layout
+| HAT variant | v3 best dev Precision@k | v4 best dev Precision@k |
+|---|---:|---:|
+| Info Gain + NBA | 0.055918 | 0.031806 |
+| Gini + MC | 0.070520 | 0.056183 |
+| Hellinger + NBA | 0.062187 | 0.020995 |
 
+All six saved best configurations reproduced their archived development-set Precision@k scores. These values describe **different selected configurations** and should not be interpreted as a paired causal comparison of v3 and v4.
+
+### Controlled ablation: default hyperparameters
+
+| Variant | Label seed 42 / split 0.99 | Label seed 0 / split 0.99 | Label seed 42 / split 1.0 | Label seed 0 / split 1.0 |
+|---|---:|---:|---:|---:|
+| Info Gain + NBA | 0.055918 | 0.001111 | 0.001090 | 0.002327 |
+| Gini + MC | 0.067091 | 0.011708 | 0.000791 | 0.001668 |
+| Hellinger + NBA | 0.051296 | 0.081647 | 0.011844 | 0.002360 |
+
+Both the delayed-label seed and the splitting parameter materially affected observed Precision@k, with interactions varying by HAT variant. In the tested conditions, `max_share_to_split=1.0` generally performed worse than `0.99`, but these limited experiments do **not** establish a universally better setting.
+
+**Limitations:** The development evaluation contains only four daily chunks, so confidence intervals are unreliable. This study reproduces **saved configuration-level results**, not the full Optuna trial-search trajectories. The held-out suffix is not evaluated in this reproduction study; no claim of generalization or statistical superiority is made.
+
+## Reproduction Resources
+
+- [Reproduction script](scripts/reproduce_optuna.py)
+- [Detailed reproduction report](docs/optuna_v3_v4_reproduction.md)
+- [Archived reproduction outputs](results/optuna_reproduction_result/)
+- Best-configuration JSON files: `optuna_reproduction/` (ensure this directory exists and matches the path used in the script)
+
+The original PaySim CSV is **not** committed to Git. Its SHA-256 in the reproduced runs is:
+
+```text
+16910f90577b0d981bf8ff289714510bb89bc71bff7d3f220f024e287e4eea6b
 ```
-src/fraudstream/
-  labels.py        protocol v2 label delay, label noise, 20/30/50 splits, matured segment
-  datasets.py      ULB and PaySim loaders + per-dataset settings (D, chunk, retraining)
-  evaluation.py    prequential loop + protocol metrics (Pr@k, Recall@k, AUC-PR windows, CI, cost)
-  generator.py     synthetic stream with controlled drift (supplementary scenario)
-  handbook_sim.py  transaction simulator adapted from the Fraud Detection Handbook (GPL-3.0)
-notebooks/         experiments
-tests/             pytest
-scripts/           setup_env.bat, push_to_github.bat, check_env.ps1
-report/            LaTeX report (main copy on Overleaf, compile with XeLaTeX)
-data/              datasets, downloaded by hand (not committed)
-external/          external repos, e.g. fraud-detection-handbook (not committed)
-```
 
-## Data
-
-Download into `data/` (not committed):
-
-- ULB: [creditcardfraud](https://www.kaggle.com/datasets/mlg-ulb/creditcardfraud), save as `data/creditcard.csv`
-- PaySim: [paysim1](https://www.kaggle.com/datasets/ealaxi/paysim1), save as `data/paysim.csv`
-
-## Setup (Windows)
-
-Double-click `scripts\setup_env.bat`, or:
+From the repository root, after installing the project's dependencies and placing the JSON configuration files at the path expected by the script:
 
 ```powershell
-python -m venv .venv
-.venv\Scripts\activate
-pip install -r requirements.txt
-pip install -e .
-pytest
+python scripts/reproduce_optuna.py --data data/paysim.csv --variant all --mode defaults --output results_all_defaults
+python scripts/reproduce_optuna.py --data data/paysim.csv --variant all --mode best --output results_all_best
 ```
 
-## Quick start
+The `best` mode requires the six archived configuration JSON files. If the script still reads `Path(__file__).parent / 'reference'`, either update its reference path or place the JSON files in `scripts/reference/` before running.
 
-```python
-from river import tree
-from fraudstream.datasets import CONFIGS, load_paysim
-from fraudstream.labels import add_protocol_labels, protocol_delay, protocol_splits, segment
-from fraudstream.evaluation import prequential, summarize
-
-cfg = CONFIGS["paysim"]
-df, features = load_paysim("data/paysim.csv")
-delay = protocol_delay(df)                          # D = 0.12 x prefix, ~28 h after trimming
-df = add_protocol_labels(df, delay)                 # LABEL_AVAILABLE_AT, OBSERVED_LABEL
-splits = protocol_splits(df)
-prefix_rate = segment(df, splits, "prefix").TX_FRAUD.mean()
-
-model = tree.HoeffdingAdaptiveTreeClassifier(split_criterion="hellinger", leaf_prediction="nba")
-records = prequential(df, model, features)
-print(summarize(segment(records, splits, "suffix"), cfg.chunk, prefix_rate))
-```
-
-`summarize` reports Pr@k and Recall@k per chunk (k = alpha x prefix fraud rate x chunk size), AUC-PR per window with at least 30 frauds, block-bootstrap confidence intervals, threshold-based precision/recall/F1, latency p50/p95/p99, update time, throughput, and how many labels (true, fraud, noisy) the model learned from.
-
-### Chunk length: primary 1 day, sensitivity 6 hours (PaySim)
-
-H1 is decided on 1-day chunks (`cfg.chunk`). 6-hour chunks (`cfg.sensitivity_chunks`, about 33 in the suffix) are a sensitivity analysis only; the two need not agree, and with too few informative chunks the result is reported as inconclusive. The same prequential records are scored again with the shorter chunk:
-
-```python
-six = cfg.sensitivity_chunks[0]
-print(summarize(segment(records, splits, "suffix"), six, prefix_rate))   # adds lift@k, n_informative
-# compare_at_chunk(online_suffix, batch_suffix, six, prefix_rate, margin, metric="lift")
-```
-
-PaySim has almost no genuine transactions between 03:00 and 09:00 while fraud continues, so that 6-hour chunk holds ~70 transactions, nearly all fraud, and k = 1: Pr@k is 1 for any model. Such chunks are flagged `informative = False` (k < 10 or fraud rate > 50%) and left out; lift = Pr@k / chunk fraud rate (1 = random) is reported next to Pr@k, and the bootstrap resamples whole days (a day can keep 2-4 chunks after the filter). `protocol_margin` derives delta on dev with protocol Eq. 1 for any chunk length and metric. `scripts/compare_hat_paysim.py` writes both chunk lengths and a per-chunk CSV; `scripts/sensitivity_report.py` turns that into paired comparison tables.
-
-The synthetic generator (`generate_stream`, drift presets `none`, `fraud_adapts`, `holiday`, `new_attack`) stays available as a supplementary scenario; see `notebooks/01_end_to_end_demo.ipynb`.
-
-## Conventions
-
-- Column names follow the handbook: `TRANSACTION_ID`, `TX_DATETIME`, `CUSTOMER_ID`, `TERMINAL_ID`, `TX_AMOUNT`, `TX_TIME_DAYS`, `TX_FRAUD`, plus `LABEL_AVAILABLE_AT` and `OBSERVED_LABEL` (the label the model learns from; unreported frauds are 0).
-- Models follow the River API: `predict_proba_one(x)` and `learn_one(x, y)`.
-- Work on your own branch (`vinh/...`, `quan/...`) and merge into `main` through a pull request.
-- Do not commit data, `.venv` or run outputs.
-
-## License
-
-`handbook_sim.py` is adapted from the [Fraud Detection Handbook](https://github.com/Fraud-Detection-Handbook/fraud-detection-handbook), licensed under GPL-3.0.
+For methodology, historical differences, interpretation, and additional limitations, see the [full report](docs/optuna_v3_v4_reproduction.md).
