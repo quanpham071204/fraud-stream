@@ -13,6 +13,21 @@ This document summarizes the reproduction and controlled ablation experiments fo
 - Matched all six reproduced development-set Precision@k values to the archived results.
 - Ran a controlled 2 × 2 ablation of `label_seed` (`42` or `0`) and `max_share_to_split` (`0.99` or `1.0`) using fixed default HAT hyperparameters.
 - Verified the PaySim input SHA-256 and documented the experimental protocol and limitations.
+- Archived the original Optuna v3/v4 study summaries and per-trial logs (30 completed trials per variant and version).
+
+## Historical Optuna Tuning Logs
+
+The historical studies contain **90 completed trials in v3** and **90 completed trials in v4**, across three HAT variants (30 completed trials each). The v4 Info Gain log also contains an unfinished trial **#13 (`RUNNING`)**; it is preserved for auditability and is **not** counted among completed trials or used to select the best configuration.
+
+| Archived file | Contents |
+|---|---|
+| [summary_v3.csv](results/optuna/summary_v3.csv) | Historical v3 best trials, parameters, and metrics |
+| [summary_v4.csv](results/optuna/summary_v4.csv) | Historical v4 best trials, parameters, and metrics |
+| [trials_v3.csv](results/optuna/trials_v3.csv) | 90 v3 trial records, combined with a `variant` column |
+| [trials_v4.csv](results/optuna/trials_v4.csv) | 91 v4 trial records, including unfinished trial #13 and a `variant` column |
+| [Results provenance](results/optuna/README.md) | Archive metadata and reproducibility notes |
+
+The current `scripts/tune_hat.py` configures `optuna.samplers.TPESampler(seed=42)` and records a bootstrap seed of `0`. Historical sampler settings should be attributed to historical code/metadata only after separately verifying that provenance. The archived study logs are **not** a reproduction of the full Optuna search trajectory.
 
 ## Key Results
 
@@ -42,8 +57,9 @@ Both the delayed-label seed and the splitting parameter materially affected obse
 
 - [Reproduction script](scripts/reproduce_optuna.py)
 - [Detailed reproduction report](docs/optuna_v3_v4_reproduction.md)
-- [Archived reproduction outputs](results/optuna_reproduction_result/)
-- Best-configuration JSON files: `optuna_reproduction/` (ensure this directory exists and matches the path used in the script)
+- [Committed Optuna summaries and trial logs](results/optuna/)
+- Local reproduction outputs: `results/optuna_reproduction_result/` (Git-ignored; not available through the repository unless explicitly added).
+- Best-configuration JSON files must be available at the location expected by `scripts/reproduce_optuna.py`; check the script before running.
 
 The original PaySim CSV is **not** committed to Git. Its SHA-256 in the reproduced runs is:
 
@@ -54,10 +70,10 @@ The original PaySim CSV is **not** committed to Git. Its SHA-256 in the reproduc
 From the repository root, after installing the project's dependencies and placing the JSON configuration files at the path expected by the script:
 
 ```powershell
-python scripts/reproduce_optuna.py --data data/paysim.csv --variant all --mode defaults --output results_all_defaults
-python scripts/reproduce_optuna.py --data data/paysim.csv --variant all --mode best --output results_all_best
+python scripts/reproduce_optuna.py --data <path-to-paysim.csv> --variant all --mode defaults --output results/optuna_reproduction_result/results_all_defaults
+python scripts/reproduce_optuna.py --data <path-to-paysim.csv> --variant all --mode best --output results/optuna_reproduction_result/results_all_best
 ```
 
-The `best` mode requires the six archived configuration JSON files. If the script still reads `Path(__file__).parent / 'reference'`, either update its reference path or place the JSON files in `scripts/reference/` before running.
+The `best` mode requires six saved configuration JSON files. Confirm their actual location in the reproduction script before running; the README alone does not establish the script's reference path. Replace `<path-to-paysim.csv>` with the local PaySim dataset path.
 
 For methodology, historical differences, interpretation, and additional limitations, see the [full report](docs/optuna_v3_v4_reproduction.md).
