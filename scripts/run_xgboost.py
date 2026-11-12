@@ -1,0 +1,88 @@
+"""Run Protocol v2 XGBoost dev smoke/evaluation.
+
+Example:
+ python scripts/run_xgboost.py --data data/paysim.csv --segment dev --mode all \
+   --out results/xgboost/dev.csv --drop-features hour_of_day
+
+Suffix is intentionally disabled here: final evaluation requires a separate
+locked-configuration workflow, not this smoke/dev script.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+import sys
+
+import pandas as pd
+
+from fraudstream.batch import xgb_records
+from fraudstream.datasets import CONFIGS, load_paysim
+from fraudstream.evaluation import precision_recall_at_k, summarize
+from fraudstream.labels import add_protocol_labels, protocol_delay, protocol_splits, segment
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--data', required=True)
+    parser.add_argument('--out', default='results/xgboost/dev.csv')
+    parser.add_argument('--mode', choices=('all', 'static', 'expanding', 'sliding'), default='all')
+    parser.add_argument('--segment', choices=('dev',), default='dev',
+                        help='Dev only: suffix must be evaluated with locked params separately')
+    parser.add_argument('--drop-features', default='')
+    parser.add_argument('--seed', type=int, default=0)
+    parser.add_argument('--label-seed', type=int, default=0)
+    parser.add_argument('--n-estimators', type=int, default=100)
+    parser.add_argument('--max-depth', type=int, default=4)
+    parser.add_argument('--learning-rate', type=float, default=0.1)
+    args = parser.parse_args()
+
+    df, features = load_paysim(args.data)
+    drop = [x.strip() for x in args.drop_features.split(',') if x.strip()]
+    unknown = sorted(set(drop) - set(features))
+    if unknown or len(drop) >= len(features) and set(drop) == set(features):
+        parser.error(f'invalid drop-features: {drop}; available: {features}')
+    features = [x for x in features if x not in set(drop)]
+    delay = protocol_delay(df)
+    df = add_protocol_labels(df, delay, seed=args.label_seed)
+    splits = protocol_splits(df)
+    prefix_rate = float(segment(df, splits, 'tuning')['TX_FRAUD'].mean())
+    prefix = segment(df, splits, 'prefix').copy()
+    cfg = CONFIGS['paysim']
+    modes = ('static', 'expanding', 'sliding') if args.mode == 'all' else (args.mode,)
+    out = Path(args.out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    summary_rows = []
+    chunk_rows = []
+    params = dict(n_estimators=args.n_estimators, max_depth=args.max_depth,
+                  learning_rate=args.learning_rate)
+
+    print(f'rows={len(df)} dev_rows={len(segment(df, splits, "dev"))} '
+          f'D={delay} features={features} prefix_fraud_rate={prefix_rate:.6f}', flush=True)
+    for mode in modes:
+        print(f'Running {mode} ...', flush=True)
+        records = xgb_records(prefix, features, splits, delay, args.seed, mode,
+                              'dev', params=params, retrain_every=cfg.retrain_every)
+        metrics = summarize(records, cfg.chunk, prefix_rate)
+        summary_rows.append(dict(mode=mode, seed=args.seed, segment='dev',
+                                 features=','.join(features), delay=str(delay), **metrics))
+        chunks = precision_recall_at_k(records, cfg.chunk, prefix_rate,
+                                       drop_partial=True).reset_index()
+        chunks.insert(0, 'mode', mode)
+        chunks.insert(1, 'seed', args.seed)
+        chunk_rows.append(chunks)
+        print(f'  Pr@k={metrics["precision@k"]:.6f} '
+              f'chunks={metrics["n_chunks"]} elapsed_s={records.attrs["elapsed_s"]:.1f}', flush=True)
+        # Save per-mode training audit, including exact matured cutoffs.
+        audit = out.with_name(out.stem + f'_{mode}_training_log.json')
+        audit.write_text(json.dumps(records.attrs['training_log'], default=str, indent=2),
+                         encoding='utf-8')
+    pd.DataFrame(summary_rows).to_csv(out, index=False)
+    if chunk_rows:
+        pd.concat(chunk_rows, ignore_index=True).to_csv(
+            out.with_name(out.stem + '_chunks.csv'), index=False)
+    print(f'Wrote {out}', flush=True)
+
+
+if __name__ == '__main__':
+    main()

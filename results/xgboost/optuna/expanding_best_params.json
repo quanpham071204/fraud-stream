@@ -1,0 +1,24 @@
+{
+  "mode": "expanding",
+  "best_trial_number": 12,
+  "best_dev_precision_at_k": 0.19572184027234346,
+  "best_params": {
+    "max_depth": 3,
+    "learning_rate": 0.1496626201871882,
+    "n_estimators": 76,
+    "subsample": 0.8756035316568436,
+    "colsample_bytree": 0.8551887020844243,
+    "scale_pos_weight": 8.706201830701726
+  },
+  "completed_trials": 30,
+  "model_seeds": [
+    0
+  ],
+  "features": [
+    "TX_AMOUNT",
+    "is_transfer",
+    "hour_of_day"
+  ],
+  "sampler_seed": 42,
+  "metadata_file": "expanding_metadata.json"
+}

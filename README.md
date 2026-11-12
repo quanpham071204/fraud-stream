@@ -1,98 +1,86 @@
-# fraud-stream
+# XGBoost baselines and Optuna tuning — PaySim Protocol v2
 
-Multidisciplinary Project, Group 8 (HCMUT): online machine learning on data streams for credit card fraud detection.
+**Status (2026-11-12):** Dev baseline evaluation and Optuna tuning completed; suffix evaluation and cross-model comparisons pending.
 
-Members: Phạm Anh Quân, Tôn Vĩnh.
+## Scope and implementation
 
-## Scope
+- `src/fraudstream/batch.py`: XGBoost Static (one fit per evaluation segment), Batch Expanding (retrain periodically on all eligible matured labels), and Batch Sliding (retrain periodically on a fixed-duration recent window of eligible matured labels).
+- `scripts/run_xgboost.py`: dev smoke/baseline evaluation; deliberately disallows suffix.
+- `scripts/tune_xgboost.py`: separate Optuna TPE studies per mode, SQLite resume, per-trial CSV, best-parameters JSON, and metadata JSON.
+- `tests/test_batch.py`: checks static fit count, maturity cutoff, observed-label training, expanding/sliding behavior, leakage guard, repeatability, and target-feature guard (subject to the committed test version).
 
-The project is one branch of a larger study comparing Online ML, Batch ML and Static ML under a fair evaluation (Experimental Protocol v2). This group studies **Hoeffding Adaptive Trees (HAT) under class imbalance and delayed labels**:
+## Protocol and evaluation
 
-- compare the HAT variants of the protocol (info gain + NBA, Gini + MC, Hellinger + NBA);
-- test a per-class drift detector that monitors errors on fraud separately from genuine transactions;
-- compare the best HAT with ARF and Static/Batch XGBoost on Pr@k per chunk.
+- Dataset: PaySim, 2,621,525 rows after preprocessing; features: `TX_AMOUNT`, `is_transfer`, `hour_of_day`.
+- Chronological split: 20% prefix / 30% dev / 50% suffix; `t20=2020-01-06 13:00`, `t0=2020-01-10 15:00`.
+- Protocol delay: `D=1 day 04:00`; training uses matured `OBSERVED_LABEL` only, not unavailable future ground-truth labels.
+- Primary evaluation: daily chunks; tie-aware Precision@k; alert budget derived from the prefix fraud rate (`0.002899` in this XGBoost run), alpha 1.
+- Dev has four reported daily chunks; confidence intervals based on so few chunks should not be treated as reliable.
+- No suffix results were used to choose XGBoost hyperparameters.
 
-All experiments follow the protocol: PaySim as the main stream, ULB as a pipeline check, 20/30/50 split by row count, log-normal fraud label delay with 5% unreported frauds, Optuna tuning on the prefix, at least 5 seeds.
+## IMPORTANT: vectorized batch inference vs. transaction-wise inference
 
-## Layout
+**Performance optimization:** The optimized `batch.py` predicts scores for a group of transactions with a single vectorized `predict_proba(window[features])` call, rather than invoking `predict_proba()` once per transaction in a Python loop. **Each transaction still receives its own prediction score.** This is an inference implementation change, not permission to use future labels.
 
-```
-src/fraudstream/
-  labels.py        protocol v2 label delay, label noise, 20/30/50 splits, matured segment
-  datasets.py      ULB and PaySim loaders + per-dataset settings (D, chunk, retraining)
-  evaluation.py    prequential loop + protocol metrics (Pr@k, Recall@k, AUC-PR windows, CI, cost)
-  generator.py     synthetic stream with controlled drift (supplementary scenario)
-  handbook_sim.py  transaction simulator adapted from the Fraud Detection Handbook (GPL-3.0)
-notebooks/         experiments
-tests/             pytest
-scripts/           setup_env.bat, push_to_github.bat, check_env.ps1
-report/            LaTeX report (main copy on Overleaf, compile with XeLaTeX)
-data/              datasets, downloaded by hand (not committed)
-external/          external repos, e.g. fraud-detection-handbook (not committed)
-```
+Within a scoring window, the model remains fixed; retraining is performed only at the configured boundary using labels matured by that boundary. Batch inference is distinct from Batch Expanding/Sliding **retraining**.
 
-## Data
+**Latency caveat:** `latency_ms` in the optimized implementation is *amortized batch prediction time per transaction*. Its p99 must not be interpreted as actual end-to-end per-transaction online serving latency, nor compared directly with the old row-by-row latency p99. Throughput and training/update cost can be reported separately. Batch scoring may also change the execution setting relative to strictly event-by-event streaming, even when predictions are causally valid.
 
-Download into `data/` (not committed):
+## Optuna design
 
-- ULB: [creditcardfraud](https://www.kaggle.com/datasets/mlg-ulb/creditcardfraud), save as `data/creditcard.csv`
-- PaySim: [paysim1](https://www.kaggle.com/datasets/ealaxi/paysim1), save as `data/paysim.csv`
+- Three separate studies: `static`, `expanding`, `sliding`.
+- 30 completed trials per study; TPE sampler seed 42; model seed 0; delayed-label seed 0.
+- Objective: mean daily dev Precision@k. Search parameters: `max_depth`, `learning_rate`, `n_estimators`, `subsample`, `colsample_bytree`, `scale_pos_weight`.
+- An additional **Static-only** 30-trial study optimized mean performance across model seeds 0–4. This is a different objective and must not be directly ranked against the single-seed best objective.
+- The single-seed Static study resumed after 3 trials. Reseeding the TPE sampler on resume means its trial sequence is not guaranteed to match a single uninterrupted 30-trial study.
 
-## Setup (Windows)
+## Dev results
 
-Double-click `scripts\setup_env.bat`, or:
+| Model | Baseline Pr@k | Best Optuna Pr@k | Best trial | Trials | Model seeds |
+|---|---:|---:|---:|---:|---|
+| Static | 0.184798 | 0.191652 | 16 | 30 | 0 |
+| Expanding | 0.189321 | 0.195722 | 12 | 30 | 0 |
+| Sliding | 0.189321 | 0.195722 | 12 | 30 | 0 |
+| Static, five-seed study | — | 0.189306 | 11 | 30 | 0–4 |
+
+Exact best parameters are stored in each study's `*_best_params.json`; do not reconstruct them from rounded table values.
+
+Expanding and Sliding produced identical dev objective values for all 30 matched trials. During this dev interval, the configured sliding window still covered the available matured history, so this does **not** establish that the methods behave identically once older observations leave the window.
+
+## Reproduction
 
 ```powershell
-python -m venv .venv
-.venv\Scripts\activate
-pip install -r requirements.txt
-pip install -e .
-pytest
+python -m pytest tests/test_batch.py -v
+
+python scripts/run_xgboost.py `
+  --data data/paysim.csv `
+  --segment dev `
+  --mode all `
+  --out results/xgboost/dev_all.csv
+
+python scripts/tune_xgboost.py `
+  --data data/paysim.csv `
+  --mode all `
+  --trials 30 `
+  --out-dir results/xgboost/optuna
+
+# Separate multi-seed objective study (Static only)
+python scripts/tune_xgboost.py `
+  --data data/paysim.csv `
+  --mode static `
+  --trials 30 `
+  --model-seeds 5 `
+  --out-dir results/xgboost/optuna_5seeds
 ```
 
-## Quick start
+`--trials` is the target number of completed trials, including those already stored in SQLite. For a clean reproduction, use an empty output directory. Record dependency versions and the Git commit from the metadata.
 
-```python
-from river import tree
-from fraudstream.datasets import CONFIGS, load_paysim
-from fraudstream.labels import add_protocol_labels, protocol_delay, protocol_splits, segment
-from fraudstream.evaluation import prequential, summarize
+## Artifacts to commit
 
-cfg = CONFIGS["paysim"]
-df, features = load_paysim("data/paysim.csv")
-delay = protocol_delay(df)                          # D = 0.12 x prefix, ~28 h after trimming
-df = add_protocol_labels(df, delay)                 # LABEL_AVAILABLE_AT, OBSERVED_LABEL
-splits = protocol_splits(df)
-prefix_rate = segment(df, splits, "prefix").TX_FRAUD.mean()
+- Source scripts, tests, and this report.
+- `results/xgboost/dev_all.csv`, `results/xgboost/dev_all_chunks.csv`, and applicable training audit logs.
+- `results/xgboost/optuna/{static,expanding,sliding}_{trials.csv,best_params.json,metadata.json}` (explicit file paths rather than brace expansion in PowerShell).
+- `results/xgboost/optuna_5seeds/static_{trials.csv,best_params.json,metadata.json}`.
 
-model = tree.HoeffdingAdaptiveTreeClassifier(split_criterion="hellinger", leaf_prediction="nba")
-records = prequential(df, model, features)
-print(summarize(segment(records, splits, "suffix"), cfg.chunk, prefix_rate))
-```
+Keep raw PaySim data, virtual environments, caches, and SQLite `.db` files out of ordinary Git history. Preserve `.db` files separately if study resumption/audit is needed.
 
-`summarize` reports Pr@k and Recall@k per chunk (k = alpha x prefix fraud rate x chunk size), AUC-PR per window with at least 30 frauds, block-bootstrap confidence intervals, threshold-based precision/recall/F1, latency p50/p95/p99, update time, throughput, and how many labels (true, fraud, noisy) the model learned from.
-
-### Chunk length: primary 1 day, sensitivity 6 hours (PaySim)
-
-H1 is decided on 1-day chunks (`cfg.chunk`). 6-hour chunks (`cfg.sensitivity_chunks`, about 33 in the suffix) are a sensitivity analysis only; the two need not agree, and with too few informative chunks the result is reported as inconclusive. The same prequential records are scored again with the shorter chunk:
-
-```python
-six = cfg.sensitivity_chunks[0]
-print(summarize(segment(records, splits, "suffix"), six, prefix_rate))   # adds lift@k, n_informative
-# compare_at_chunk(online_suffix, batch_suffix, six, prefix_rate, margin, metric="lift")
-```
-
-PaySim has almost no genuine transactions between 03:00 and 09:00 while fraud continues, so that 6-hour chunk holds ~70 transactions, nearly all fraud, and k = 1: Pr@k is 1 for any model. Such chunks are flagged `informative = False` (k < 10 or fraud rate > 50%) and left out; lift = Pr@k / chunk fraud rate (1 = random) is reported next to Pr@k, and the bootstrap resamples whole days (a day can keep 2-4 chunks after the filter). `protocol_margin` derives delta on dev with protocol Eq. 1 for any chunk length and metric. `scripts/compare_hat_paysim.py` writes both chunk lengths and a per-chunk CSV; `scripts/sensitivity_report.py` turns that into paired comparison tables.
-
-The synthetic generator (`generate_stream`, drift presets `none`, `fraud_adapts`, `holiday`, `new_attack`) stays available as a supplementary scenario; see `notebooks/01_end_to_end_demo.ipynb`.
-
-## Conventions
-
-- Column names follow the handbook: `TRANSACTION_ID`, `TX_DATETIME`, `CUSTOMER_ID`, `TERMINAL_ID`, `TX_AMOUNT`, `TX_TIME_DAYS`, `TX_FRAUD`, plus `LABEL_AVAILABLE_AT` and `OBSERVED_LABEL` (the label the model learns from; unreported frauds are 0).
-- Models follow the River API: `predict_proba_one(x)` and `learn_one(x, y)`.
-- Work on your own branch (`vinh/...`, `quan/...`) and merge into `main` through a pull request.
-- Do not commit data, `.venv` or run outputs.
-
-## License
-
-`handbook_sim.py` is adapted from the [Fraud Detection Handbook](https://github.com/Fraud-Detection-Handbook/fraud-detection-handbook), licensed under GPL-3.0.
