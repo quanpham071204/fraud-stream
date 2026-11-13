@@ -46,7 +46,7 @@ def main():
     delay = protocol_delay(df)
     df = add_protocol_labels(df, delay, seed=args.label_seed)
     splits = protocol_splits(df)
-    prefix_rate = float(segment(df, splits, 'tuning')['TX_FRAUD'].mean())
+    prefix_rate = float(segment(df, splits, 'prefix')['TX_FRAUD'].mean())
     prefix = segment(df, splits, 'prefix').copy()
     cfg = CONFIGS['paysim']
     modes = ('static', 'expanding', 'sliding') if args.mode == 'all' else (args.mode,)
@@ -65,7 +65,12 @@ def main():
                               'dev', params=params, retrain_every=cfg.retrain_every)
         metrics = summarize(records, cfg.chunk, prefix_rate)
         summary_rows.append(dict(mode=mode, seed=args.seed, segment='dev',
-                                 features=','.join(features), delay=str(delay), **metrics))
+                                 features=','.join(features), delay=str(delay),
+                                 label_seed=args.label_seed, prefix_fraud_rate=prefix_rate,
+                                 alert_rate_source='prefix_0_50',
+                                 cost_scope=records.attrs['cost_scope'],
+                                 latency_method=records.attrs['latency_method'],
+                                 dev_lifecycle='fit_at_t20_then_score_only_table5', **metrics))
         chunks = precision_recall_at_k(records, cfg.chunk, prefix_rate,
                                        drop_partial=True).reset_index()
         chunks.insert(0, 'mode', mode)

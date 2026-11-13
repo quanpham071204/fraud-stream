@@ -36,8 +36,9 @@ def xgb_records(
     """Score dev or suffix without lookahead; returns prequential-compatible records.
 
     At t20 (dev) or t0 (suffix), fit a fresh model. Static never refits
-    inside the selected segment. Expanding/sliding refit at each schedule
-    boundary. Sliding duration is the matured-at-t0 span, t0-D-start.
+    inside the selected segment. Dev is scored only for every mode
+    (Protocol Table 5). Expanding/sliding refit at schedule boundaries
+    only in suffix. Sliding duration is the matured-at-t0 span, t0-D-start.
 
     model_factory is injectable for deterministic lightweight tests. It must
     accept **XGBClassifier-like constructor arguments and return an estimator
@@ -93,9 +94,11 @@ def xgb_records(
     # Score each segment's transactions under the model valid at that time.
     groups = part.groupby((part[TIME_COL] - start) // retrain_every, sort=True)
     for group_id, window in groups:
-        cutoff = start + int(group_id) * retrain_every
-        should_fit = last_train is None or mode != "static"
-        if should_fit:
+        boundary = start + int(group_id) * retrain_every
+        cutoffs = [start] if last_train is None else []
+        if segment_name == "suffix" and mode != "static" and boundary != start:
+            cutoffs.append(boundary)
+        for cutoff in cutoffs:
             train = matured(df, cutoff, delay)
             if mode == "sliding":
                 train = train[train[TIME_COL] >= cutoff - delay - sliding_span]

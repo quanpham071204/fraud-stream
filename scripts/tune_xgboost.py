@@ -85,7 +85,7 @@ def main() -> None:
     # Guard BEFORE the first trial. This is the ONLY frame passed to xgb_records.
     if prefix.empty or (prefix[TIME_COL] >= splits.t0).any():
         raise RuntimeError("tuning prefix is empty or contains suffix transactions")
-    fraud_rate = float(segment(df, splits, "tuning")["TX_FRAUD"].mean())
+    fraud_rate = float(segment(df, splits, "prefix")["TX_FRAUD"].mean())
     if not np.isfinite(fraud_rate) or fraud_rate <= 0:
         raise RuntimeError("invalid prefix fraud rate")
     cfg = CONFIGS["paysim"]
@@ -100,6 +100,8 @@ def main() -> None:
         "retrain_every": str(cfg.retrain_every),
         "features": features, "alpha": args.alpha,
         "prefix_fraud_rate": fraud_rate,
+        "alert_rate_source": "prefix_0_50",
+        "dev_lifecycle": "fit_at_t20_then_score_only_table5",
         "model_seeds": seeds, "label_seed": args.label_seed,
         "sampler_seed": args.sampler_seed,
         "search_space_version": SPACE_VERSION,
@@ -130,6 +132,8 @@ def main() -> None:
                     raise RuntimeError(f"Cannot resume {mode}: changed {key}; "
                                        "use another --out-dir")
         else:
+            if (out_dir / (mode + ".db")).exists():
+                raise RuntimeError("Existing study DB lacks metadata; use another --out-dir")
             meta_path.write_text(json.dumps(mode_meta, indent=2, ensure_ascii=False),
                                  encoding="utf-8")
 

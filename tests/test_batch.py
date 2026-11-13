@@ -88,3 +88,31 @@ def test_feature_leakage_guard(fixture_data):
     with pytest.raises(ValueError, match="target/label"):
         xgb_records(df, ["TX_FRAUD"], splits, pd.Timedelta(days=1),
                     0, "static", "suffix", model_factory=SpyEstimator)
+
+@pytest.mark.parametrize('mode', ['static', 'expanding', 'sliding'])
+def test_dev_never_retrains_or_learns_dev_labels(fixture_data, mode):
+    df, splits = fixture_data
+    SpyEstimator.fits.clear()
+    rec = run(df[df.TX_DATETIME < splits.t0], splits, mode, 'dev')
+    assert len(rec.attrs['training_log']) == 1
+    assert rec.attrs['training_log'][0]['cutoff'] == splits.t20
+    assert rec['labels_seen'].tolist() == [3, 3, 3]
+    assert rec['fraud_labels_seen'].tolist() == [0, 0, 0]
+
+
+def test_static_refit_stays_at_t0_if_first_suffix_window_is_empty(fixture_data):
+    df, splits = fixture_data
+    df = df[df.TX_DATETIME != splits.t0]
+    rec = run(df, splits)
+    assert rec.attrs['training_log'][0]['cutoff'] == splits.t0
+    assert rec['labels_seen'].eq(6).all()
+
+@pytest.mark.parametrize('mode', ['expanding', 'sliding'])
+def test_batch_initializes_at_t0_then_refits_at_first_nonempty_boundary(fixture_data, mode):
+    df, splits = fixture_data
+    df = df[df.TX_DATETIME != splits.t0]
+    rec = run(df, splits, mode)
+    audit = rec.attrs['training_log']
+    assert audit[0]['cutoff'] == splits.t0
+    assert audit[1]['cutoff'] == splits.t0 + pd.Timedelta(days=1)
+    assert rec['labels_seen'].iat[0] == (7 if mode == 'expanding' else 6)

@@ -1,86 +1,129 @@
 # XGBoost baselines and Optuna tuning — PaySim Protocol v2
 
-**Status (2026-11-12):** Dev baseline evaluation and Optuna tuning completed; suffix evaluation and cross-model comparisons pending.
+**Status (2026-11-13):** Corrected dev baseline and Static Optuna tuning completed and reviewed. The final XGBoost version is proposed as **3.4.1**, pending team environment alignment. Feature ablation, suffix evaluation, and cross-model comparisons remain pending.
 
 ## Scope and implementation
 
-- `src/fraudstream/batch.py`: XGBoost Static (one fit per evaluation segment), Batch Expanding (retrain periodically on all eligible matured labels), and Batch Sliding (retrain periodically on a fixed-duration recent window of eligible matured labels).
-- `scripts/run_xgboost.py`: dev smoke/baseline evaluation; deliberately disallows suffix.
-- `scripts/tune_xgboost.py`: separate Optuna TPE studies per mode, SQLite resume, per-trial CSV, best-parameters JSON, and metadata JSON.
-- `tests/test_batch.py`: checks static fit count, maturity cutoff, observed-label training, expanding/sliding behavior, leakage guard, repeatability, and target-feature guard (subject to the committed test version).
+- `src/fraudstream/batch.py`: XGBoost Static, Batch Expanding, and Batch Sliding, with matured-label training and a dev/suffix lifecycle.
+- `scripts/run_xgboost.py`: dev baseline/smoke evaluation; suffix evaluation is deliberately blocked in this workflow.
+- `scripts/tune_xgboost.py`: Optuna TPE tuning, per-trial CSV, best-parameters JSON, metadata JSON, and SQLite study storage.
+- `tests/test_batch.py`: tests for model lifecycle, label maturity, observed-label training, leakage controls, and repeatability. Run tests again on the final integrated branch; the broader phase-2 suite has not yet passed in the user's checkout.
 
 ## Protocol and evaluation
 
-- Dataset: PaySim, 2,621,525 rows after preprocessing; features: `TX_AMOUNT`, `is_transfer`, `hour_of_day`.
-- Chronological split: 20% prefix / 30% dev / 50% suffix; `t20=2020-01-06 13:00`, `t0=2020-01-10 15:00`.
-- Protocol delay: `D=1 day 04:00`; training uses matured `OBSERVED_LABEL` only, not unavailable future ground-truth labels.
-- Primary evaluation: daily chunks; tie-aware Precision@k; alert budget derived from the prefix fraud rate (`0.002899` in this XGBoost run), alpha 1.
-- Dev has four reported daily chunks; confidence intervals based on so few chunks should not be treated as reliable.
-- No suffix results were used to choose XGBoost hyperparameters.
+- **Dataset:** PaySim, 2,621,525 rows after preprocessing. Primary features: `TX_AMOUNT`, `is_transfer`, `hour_of_day`.
+- **Chronological split:** 20% initial training prefix / 30% dev / 50% suffix; `t20 = 2020-01-06 13:00`, `t0 = 2020-01-10 15:00`.
+- **Delayed labels:** `D = 1 day 04:00` (28 hours); training uses only matured `OBSERVED_LABEL` values, never future ground-truth labels.
+- **Alert budget:** `k = alpha × prefix_fraud_rate × chunk_size`, with `alpha = 1` and **`prefix_fraud_rate ≈ 0.001997` from the entire 0–50% prefix**, consistent with HAT/ARF. The previous value `0.002899` from the 0–20% tuning segment was incorrect for this comparison.
+- **Evaluation:** daily chunks, tie-aware Precision@k; dev contains only four reported daily chunks. Confidence intervals and claims of improvement based on so few chunks are not reliable.
+- **Dev lifecycle (Table 5):** Static, Expanding, and Sliding each fit once at `t20` on labels matured by that cutoff, then score dev without retraining. Thus, for identical parameters, features, and seeds, their dev predictions should agree.
+- **Suffix lifecycle (subject to final protocol approval):** refit at `t0`; Static remains frozen; Expanding/Sliding retrain on the prescribed schedule using matured labels, with Sliding restricted to its specified historical window. **No suffix data were used for tuning. Do not run suffix until the advisor/team confirms the Batch rule and feature set.**
 
-## IMPORTANT: vectorized batch inference vs. transaction-wise inference
+## Corrected dev baseline
 
-**Performance optimization:** The optimized `batch.py` predicts scores for a group of transactions with a single vectorized `predict_proba(window[features])` call, rather than invoking `predict_proba()` once per transaction in a Python loop. **Each transaction still receives its own prediction score.** This is an inference implementation change, not permission to use future labels.
+Run on PaySim with model seed 0, label seed 0, the primary three-feature set, and the corrected alert budget:
 
-Within a scoring window, the model remains fixed; retraining is performed only at the configured boundary using labels matured by that boundary. Batch inference is distinct from Batch Expanding/Sliding **retraining**.
+| Mode | Dev Precision@k | Daily chunks | Fit events during dev |
+|---|---:|---:|---:|
+| Static | 0.248300 | 4 | 1 |
+| Expanding | 0.248300 | 4 | 1 |
+| Sliding | 0.248300 | 4 | 1 |
 
-**Latency caveat:** `latency_ms` in the optimized implementation is *amortized batch prediction time per transaction*. Its p99 must not be interpreted as actual end-to-end per-transaction online serving latency, nor compared directly with the old row-by-row latency p99. Throughput and training/update cost can be reported separately. Batch scoring may also change the execution setting relative to strictly event-by-event streaming, even when predictions are causally valid.
+The equality is an expected lifecycle consistency check, **not** evidence that Expanding and Sliding are equivalent on suffix. The training audit logs should be retained alongside the baseline CSV.
 
-## Optuna design
+## Corrected Optuna study (primary result)
 
-- Three separate studies: `static`, `expanding`, `sliding`.
-- 30 completed trials per study; TPE sampler seed 42; model seed 0; delayed-label seed 0.
-- Objective: mean daily dev Precision@k. Search parameters: `max_depth`, `learning_rate`, `n_estimators`, `subsample`, `colsample_bytree`, `scale_pos_weight`.
-- An additional **Static-only** 30-trial study optimized mean performance across model seeds 0–4. This is a different objective and must not be directly ranked against the single-seed best objective.
-- The single-seed Static study resumed after 3 trials. Reseeding the TPE sampler on resume means its trial sequence is not guaranteed to match a single uninterrupted 30-trial study.
+- **Study:** Static only; one shared dev tuning objective for all three XGBoost modes.
+- **Trials:** 30/30 `COMPLETE`; TPE sampler seed **42**.
+- **Model seeds:** **0, 1, 2, 3, 4**; **label seed: 0** (fixed). These are distinct sources of randomness: five model seeds do **not** replace testing multiple label seeds.
+- **Objective:** mean daily dev Precision@k for each model seed, averaged across the five model seeds.
+- **Search parameters:** `max_depth`, `learning_rate`, `n_estimators`, `subsample`, `colsample_bytree`, `scale_pos_weight`.
+- **Best trial:** **#27**, mean dev Precision@k **0.255112** on **XGBoost 3.4.1**.
+- **Best parameters:**
 
-## Dev results
+| Parameter | Best value (rounded for display) |
+|---|---:|
+| `max_depth` | 3 |
+| `learning_rate` | 0.105916 |
+| `n_estimators` | 123 |
+| `subsample` | 0.856107 |
+| `colsample_bytree` | 0.696175 |
+| `scale_pos_weight` | 2.761192 |
 
-| Model | Baseline Pr@k | Best Optuna Pr@k | Best trial | Trials | Model seeds |
-|---|---:|---:|---:|---:|---|
-| Static | 0.184798 | 0.191652 | 16 | 30 | 0 |
-| Expanding | 0.189321 | 0.195722 | 12 | 30 | 0 |
-| Sliding | 0.189321 | 0.195722 | 12 | 30 | 0 |
-| Static, five-seed study | — | 0.189306 | 11 | 30 | 0–4 |
+**Use the exact unrounded values from `static_best_params.json`**, not the rounded values above, for reproduction and evaluation.
 
-Exact best parameters are stored in each study's `*_best_params.json`; do not reconstruct them from rounded table values.
+**Search-boundary caveat:** `max_depth = 3` is the **lower bound** of the tested `[3, 10]` range. The result does not establish that depth 3 is globally optimal; no expanded search is required for this study.
 
-Expanding and Sliding produced identical dev objective values for all 30 matched trials. During this dev interval, the configured sliding window still covered the available matured history, so this does **not** establish that the methods behave identically once older observations leave the window.
+**Interpretation caveat:** The corrected default baseline is approximately 0.2497 in the team's reference run, versus tuned mean dev Precision@k 0.255112 (a difference of roughly 0.0054). These figures must not be presented as a demonstrated tuning improvement: baseline and tuned scores must first be compared under exactly matched model seeds and evaluation settings, and dev has only four daily chunks. The local single-seed smoke baseline of 0.248300 is likewise not directly comparable to a five-seed tuned objective.
 
-## Reproduction
+**Version caveat:** The study metadata records **XGBoost 3.4.1**. Reproducing trial #27 on **3.2.0** yielded approximately **0.2536** instead of **0.2551**; exact numerical agreement across versions is not expected. The team has proposed standardizing on 3.4.1; record the final agreed version before suffix evaluation.
+
+## Reproduction commands (PowerShell)
 
 ```powershell
-python -m pytest tests/test_batch.py -v
+# Targeted tests
+python -m pytest tests/test_batch.py -q
 
+# Corrected dev baseline; all modes should match on dev
 python scripts/run_xgboost.py `
   --data data/paysim.csv `
   --segment dev `
   --mode all `
-  --out results/xgboost/dev_all.csv
+  --seed 0 `
+  --label-seed 0 `
+  --out results/xgboost/protocol_v2_corrected/dev_baseline.csv
 
-python scripts/tune_xgboost.py `
-  --data data/paysim.csv `
-  --mode all `
-  --trials 30 `
-  --out-dir results/xgboost/optuna
-
-# Separate multi-seed objective study (Static only)
+# Corrected Optuna study: 30 trials × 5 model seeds
+# Use a NEW, EMPTY output directory; do not resume the legacy objective.
 python scripts/tune_xgboost.py `
   --data data/paysim.csv `
   --mode static `
   --trials 30 `
+  --seed 0 `
   --model-seeds 5 `
-  --out-dir results/xgboost/optuna_5seeds
+  --label-seed 0 `
+  --sampler-seed 42 `
+  --out-dir results/xgboost/optuna_v2_final
 ```
 
-`--trials` is the target number of completed trials, including those already stored in SQLite. For a clean reproduction, use an empty output directory. Record dependency versions and the Git commit from the metadata.
+Primary study artifacts: `results/xgboost/optuna_v2_final/static_trials.csv`, `static_best_params.json`, `static_metadata.json`, and `static_optuna.db`. Preserve the console log when available; if it was not captured, state that explicitly rather than inventing one.
 
-## Artifacts to commit
+## Reproducibility and Git provenance
 
-- Source scripts, tests, and this report.
-- `results/xgboost/dev_all.csv`, `results/xgboost/dev_all_chunks.csv`, and applicable training audit logs.
-- `results/xgboost/optuna/{static,expanding,sliding}_{trials.csv,best_params.json,metadata.json}` (explicit file paths rather than brace expansion in PowerShell).
-- `results/xgboost/optuna_5seeds/static_{trials.csv,best_params.json,metadata.json}`.
+The original `static_metadata.json` records `git_commit = fadfe9a...`, but the corrected protocol code was executed in a **modified, uncommitted working tree**. **That hash alone does not identify the exact code that produced the study.**
 
-Keep raw PaySim data, virtual environments, caches, and SQLite `.db` files out of ordinary Git history. Preserve `.db` files separately if study resumption/audit is needed.
+1. Commit the corrected code and tests on the working branch; record the new full commit hash here or in an accompanying run manifest.
+2. Preserve the original metadata as an immutable historical artifact. Add a separate provenance note associating the reviewed study with the corrected-code commit, and document any differences between that commit and the code actually executed.
+3. Record Python, XGBoost, Optuna, dataset hash, exact feature list, seeds, and commands. The study DB/CSV and legacy outputs should remain available for audit.
 
+**Corrected-code commit:** `PENDING — replace with git rev-parse HEAD after committing and verifying the diff`.
+
+## Legacy experiments — historical only, not Protocol v2 evidence
+
+The earlier studies used an incorrect alert-rate source (`0.002899` from the 0–20% segment), and the Batch modes retrained during dev. **Do not use their objective values to select the final configuration or compare against the corrected study.** Preserve these results solely for provenance:
+
+| Legacy study | Best dev Pr@k | Best trial | Model seeds |
+|---|---:|---:|---|
+| Static | 0.191652 | 16 | 0 |
+| Expanding | 0.195722 | 12 | 0 |
+| Sliding | 0.195722 | 12 | 0 |
+| Static, five-seed study | 0.189306 | 11 | 0–4 |
+
+The original single-seed Static study was resumed after three trials; reseeding the sampler on resume means its trial sequence is not necessarily identical to an uninterrupted 30-trial run. Legacy DB/CSV/JSON should not be overwritten or resumed with the corrected objective.
+
+## Inference and latency caveat
+
+The optimized implementation uses vectorized `predict_proba(window[features])` to score multiple transactions, while returning a separate score per transaction. This is **batch inference**, not Batch Expanding/Sliding **retraining**. Model updates use only labels matured at the update cutoff.
+
+The reported `latency_ms` is amortized batch prediction time per transaction; its p99 is **not** end-to-end online per-transaction latency and should not be compared directly to row-by-row serving latency. Report throughput and retraining/update cost separately.
+
+## Remaining work and decisions
+
+- [ ] Agree on XGBoost **3.4.1** across team environments; optionally reproduce trial #27 on that version.
+- [ ] Commit the corrected code, capture its full Git hash, and add a truthful provenance note for the original uncommitted run.
+- [ ] Run dev ablation **without `hour_of_day`** using the **same fixed best parameters and model/label seeds**; compare with HAT's corresponding ablation. This is a feature sensitivity check, not a new Optuna study.
+- [ ] Obtain advisor confirmation of Expanding as the primary Batch comparison, Sliding as sensitivity, the exact retraining boundary/window, and the primary feature set.
+- [ ] Only then lock the configuration and run suffix evaluation (Static/Expanding/Sliding, five model seeds); report paired daily-chunk comparisons with appropriate small-sample cautions.
+- [ ] Complete ARF/HAT comparison and broader integration tests.
+
+Commit source code, tests, this README, and lightweight CSV/JSON audit artifacts where repository policy permits. Keep raw PaySim data, `.venv`, caches, and large SQLite databases out of ordinary Git history; retain the DB separately for audit.
