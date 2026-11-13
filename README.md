@@ -1,6 +1,13 @@
 # XGBoost baselines and Optuna tuning — PaySim Protocol v2
 
-**Status (2026-11-13):** Corrected dev baseline and Static Optuna tuning completed and reviewed. The final XGBoost version is proposed as **3.4.1**, pending team environment alignment. Feature ablation, suffix evaluation, and cross-model comparisons remain pending.
+**Status (2026-11-13):** Corrected dev baseline and Static Optuna tuning completed and reviewed. The team has agreed to standardize on **XGBoost 3.4.1** with **Python >= 3.12**; independent reproduction of best trial #27 succeeded on that XGBoost version. Feature ablation, suffix evaluation, and cross-model comparisons remain pending.
+
+## Environment and version agreement
+
+- **Python:** `>=3.12` (minimum team requirement; the exact Python version used for the original study should be recorded separately after checking `python --version`).
+- **XGBoost:** `==3.4.1` (agreed and pinned in `requirements.txt`).
+- **Independent reproduction:** a teammate reproduced all five model-seed scores of trial #27 exactly using XGBoost 3.4.1 on Python 3.12.10, NumPy 2.4.6, pandas 3.0.6, and River 0.26.1. These are the teammate's environment versions, not necessarily the original study environment.
+- **Version sensitivity:** running the same trial with XGBoost 3.2.0 gave mean dev Precision@k `0.253647` instead of `0.255112` on 3.4.1. Do not mix results across XGBoost versions in final comparisons.
 
 ## Scope and implementation
 
@@ -56,7 +63,7 @@ The equality is an expected lifecycle consistency check, **not** evidence that E
 
 **Interpretation caveat:** The corrected default baseline is approximately 0.2497 in the team's reference run, versus tuned mean dev Precision@k 0.255112 (a difference of roughly 0.0054). These figures must not be presented as a demonstrated tuning improvement: baseline and tuned scores must first be compared under exactly matched model seeds and evaluation settings, and dev has only four daily chunks. The local single-seed smoke baseline of 0.248300 is likewise not directly comparable to a five-seed tuned objective.
 
-**Version caveat:** The study metadata records **XGBoost 3.4.1**. Reproducing trial #27 on **3.2.0** yielded approximately **0.2536** instead of **0.2551**; exact numerical agreement across versions is not expected. The team has proposed standardizing on 3.4.1; record the final agreed version before suffix evaluation.
+**Version agreement and verification:** The team has **confirmed XGBoost 3.4.1** as the shared version. A teammate independently reproduced all five trial #27 seed scores exactly on XGBoost 3.4.1 (mean dev Precision@k `0.255112`). The same trial on XGBoost 3.2.0 yielded `0.253647`; this is evidence of version sensitivity, not a reason to rerun the completed 3.4.1 study.
 
 ## Reproduction commands (PowerShell)
 
@@ -86,7 +93,7 @@ python scripts/tune_xgboost.py `
   --out-dir results/xgboost/optuna_v2_final
 ```
 
-Primary study artifacts: `results/xgboost/optuna_v2_final/static_trials.csv`, `static_best_params.json`, `static_metadata.json`, and `static_optuna.db`. Preserve the console log when available; if it was not captured, state that explicitly rather than inventing one.
+Primary study artifacts: `results/xgboost/optuna_v2_final/static_trials.csv`, `static_best_params.json`, `static_metadata.json`, and `static.db`. Preserve the console log when available; if it was not captured, state that explicitly rather than inventing one.
 
 ## Reproducibility and Git provenance
 
@@ -119,7 +126,8 @@ The reported `latency_ms` is amortized batch prediction time per transaction; it
 
 ## Remaining work and decisions
 
-- [ ] Agree on XGBoost **3.4.1** across team environments; optionally reproduce trial #27 on that version.
+- [x] Agree on XGBoost **3.4.1** and independently reproduce trial #27 with all five model-seed scores matching.
+- [ ] Record the original study machine's exact Python version (`python --version`) in the run provenance.
 - [ ] Commit the corrected code, capture its full Git hash, and add a truthful provenance note for the original uncommitted run.
 - [ ] Run dev ablation **without `hour_of_day`** using the **same fixed best parameters and model/label seeds**; compare with HAT's corresponding ablation. This is a feature sensitivity check, not a new Optuna study.
 - [ ] Obtain advisor confirmation of Expanding as the primary Batch comparison, Sliding as sensitivity, the exact retraining boundary/window, and the primary feature set.

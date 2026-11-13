@@ -1,6 +1,6 @@
 river
 scikit-learn
-xgboost
+xgboost==3.4.1
 optuna
 scipy
 pandas
