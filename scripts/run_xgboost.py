@@ -12,7 +12,6 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
-import sys
 
 import pandas as pd
 
@@ -20,6 +19,35 @@ from fraudstream.batch import xgb_records
 from fraudstream.datasets import CONFIGS, load_paysim
 from fraudstream.evaluation import precision_recall_at_k, summarize
 from fraudstream.labels import add_protocol_labels, protocol_delay, protocol_splits, segment
+
+
+TUNED_KEYS = {
+    'max_depth', 'learning_rate', 'n_estimators',
+    'subsample', 'colsample_bytree', 'scale_pos_weight',
+}
+
+
+def load_tuned_params(path: str) -> dict:
+    """Read the six trial parameters from Optuna's best_params JSON."""
+    source = Path(path)
+    data = json.loads(source.read_text(encoding='utf-8'))
+    if not isinstance(data, dict) or not isinstance(data.get('best_params'), dict):
+        raise ValueError('expected JSON object with a best_params dictionary')
+    params = data['best_params']
+    missing = TUNED_KEYS - params.keys()
+    unexpected = params.keys() - TUNED_KEYS
+    if missing or unexpected:
+        raise ValueError(f'best_params mismatch: missing={sorted(missing)}, '
+                         f'unexpected={sorted(unexpected)}')
+    if any(isinstance(v, bool) or not isinstance(v, (int, float)) for v in params.values()):
+        raise ValueError('all six best_params values must be numeric')
+    if not isinstance(params['max_depth'], int) or not isinstance(params['n_estimators'], int):
+        raise ValueError('max_depth and n_estimators must be integers')
+    if params['max_depth'] < 1 or params['n_estimators'] < 1 or params['learning_rate'] <= 0 or params['scale_pos_weight'] <= 0:
+        raise ValueError('invalid positive-valued XGBoost parameter')
+    if not (0 < params['subsample'] <= 1 and 0 < params['colsample_bytree'] <= 1):
+        raise ValueError('subsample and colsample_bytree must be in (0, 1]')
+    return dict(params)
 
 
 def main():
@@ -35,7 +63,17 @@ def main():
     parser.add_argument('--n-estimators', type=int, default=100)
     parser.add_argument('--max-depth', type=int, default=4)
     parser.add_argument('--learning-rate', type=float, default=0.1)
+    parser.add_argument('--params-json', help='Optuna static_best_params.json; loads all six tuned hyperparameters')
     args = parser.parse_args()
+
+    if args.params_json:
+        try:
+            params = load_tuned_params(args.params_json)
+        except (OSError, ValueError, json.JSONDecodeError) as exc:
+            parser.error(f'cannot load --params-json: {exc}')
+    else:
+        params = dict(n_estimators=args.n_estimators, max_depth=args.max_depth,
+                      learning_rate=args.learning_rate)
 
     df, features = load_paysim(args.data)
     drop = [x.strip() for x in args.drop_features.split(',') if x.strip()]
@@ -54,8 +92,7 @@ def main():
     out.parent.mkdir(parents=True, exist_ok=True)
     summary_rows = []
     chunk_rows = []
-    params = dict(n_estimators=args.n_estimators, max_depth=args.max_depth,
-                  learning_rate=args.learning_rate)
+    print(f"XGBoost params={json.dumps(params, sort_keys=True)}", flush=True)
 
     print(f'rows={len(df)} dev_rows={len(segment(df, splits, "dev"))} '
           f'D={delay} features={features} prefix_fraud_rate={prefix_rate:.6f}', flush=True)
@@ -86,6 +123,15 @@ def main():
     if chunk_rows:
         pd.concat(chunk_rows, ignore_index=True).to_csv(
             out.with_name(out.stem + '_chunks.csv'), index=False)
+    manifest = {
+        'segment': 'dev', 'mode': args.mode, 'features': features,
+        'model_seed': args.seed, 'label_seed': args.label_seed,
+        'params': params, 'params_json': args.params_json,
+        'prefix_fraud_rate': prefix_rate,
+        'alert_rate_source': 'prefix_0_50',
+    }
+    out.with_name(out.stem + '_config.json').write_text(
+        json.dumps(manifest, indent=2), encoding='utf-8')
     print(f'Wrote {out}', flush=True)
 
 

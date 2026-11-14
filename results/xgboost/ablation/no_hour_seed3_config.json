@@ -1,0 +1,21 @@
+{
+  "segment": "dev",
+  "mode": "static",
+  "features": [
+    "TX_AMOUNT",
+    "is_transfer"
+  ],
+  "model_seed": 3,
+  "label_seed": 0,
+  "params": {
+    "max_depth": 3,
+    "learning_rate": 0.10591562871840375,
+    "n_estimators": 123,
+    "subsample": 0.8561066838383652,
+    "colsample_bytree": 0.6961753481278342,
+    "scale_pos_weight": 2.7611922039235286
+  },
+  "params_json": "results/xgboost/optuna_v2_final/static_best_params.json",
+  "prefix_fraud_rate": 0.0019974531702644164,
+  "alert_rate_source": "prefix_0_50"
+}

@@ -1,6 +1,6 @@
 # XGBoost baselines and Optuna tuning — PaySim Protocol v2
 
-**Status (2026-11-13):** Corrected dev baseline and Static Optuna tuning completed and reviewed. The team has agreed to standardize on **XGBoost 3.4.1** with **Python >= 3.12**; independent reproduction of best trial #27 succeeded on that XGBoost version. Feature ablation, suffix evaluation, and cross-model comparisons remain pending.
+**Status (2026-11-14):** Corrected dev baseline and Static Optuna tuning completed and reviewed. The team has agreed to standardize on **XGBoost 3.4.1** with **Python >= 3.12**; independent reproduction of best trial #27 succeeded on that XGBoost version. The dev `hour_of_day` feature ablation is complete; suffix evaluation and cross-model comparisons remain pending.
 
 ## Environment and version agreement
 
@@ -64,6 +64,53 @@ The equality is an expected lifecycle consistency check, **not** evidence that E
 **Interpretation caveat:** The corrected default baseline is approximately 0.2497 in the team's reference run, versus tuned mean dev Precision@k 0.255112 (a difference of roughly 0.0054). These figures must not be presented as a demonstrated tuning improvement: baseline and tuned scores must first be compared under exactly matched model seeds and evaluation settings, and dev has only four daily chunks. The local single-seed smoke baseline of 0.248300 is likewise not directly comparable to a five-seed tuned objective.
 
 **Version agreement and verification:** The team has **confirmed XGBoost 3.4.1** as the shared version. A teammate independently reproduced all five trial #27 seed scores exactly on XGBoost 3.4.1 (mean dev Precision@k `0.255112`). The same trial on XGBoost 3.2.0 yielded `0.253647`; this is evidence of version sensitivity, not a reason to rerun the completed 3.4.1 study.
+
+## XGBoost `hour_of_day` ablation (dev only; completed)
+
+**Question:** How sensitive is the selected Static XGBoost configuration to removal of the `hour_of_day` feature? This is a **fixed-hyperparameter feature ablation**, not a new Optuna search. It does not establish the best achievable performance of a separately tuned two-feature model.
+
+- **Full features:** `TX_AMOUNT`, `is_transfer`, `hour_of_day`.
+- **Ablated features:** `TX_AMOUNT`, `is_transfer`.
+- **Controlled settings:** exact six hyperparameters from Optuna trial #27 (`static_best_params.json`), XGBoost `3.4.1`, model seeds `0–4`, fixed label seed `0`, the same PaySim split, `D=28 h`, one-day chunks, and `alpha=1` with the fraud rate computed from the 0–50% prefix (`~0.001997`).
+- **Lifecycle:** Static XGBoost fitted once at `t20` using matured `OBSERVED_LABEL` data, then scored on **dev only**. Suffix was not evaluated.
+
+| Model seed | Full-feature dev Pr@k | Without `hour_of_day` dev Pr@k | Difference (without − full) |
+|---|---:|---:|---:|
+| 0 | 0.255125 | 0.028887 | -0.226238 |
+| 1 | 0.253291 | 0.028887 | -0.224404 |
+| 2 | 0.254998 | 0.028887 | -0.226111 |
+| 3 | 0.255328 | 0.028887 | -0.226441 |
+| 4 | 0.256818 | 0.028887 | -0.227931 |
+| **Mean** | **0.255112** | **0.028887** | **-0.226225** |
+
+Values are rounded to six decimal places for presentation; compute any formal differences from the original CSV values. Removing `hour_of_day` reduced the **mean dev Pr@k by approximately 88.7% relative to the full-feature setting**. The full-feature scores reproduce the five model-seed results from Optuna trial #27. All five no-hour runs reported the same rounded Pr@k (`0.028887`); this is not five independent confirmations, since they share the same label realization and four dev chunks.
+
+**Interpretation and limitations:** The large decrease indicates substantial dependence on `hour_of_day` **for this fixed, dev-selected configuration on PaySim**. Removing the feature can also increase score ties and reduce ranking resolution; inspect the per-chunk `tied_at_k` and related diagnostics before making a mechanistic claim. The experiment does not prove a causal effect, generalization to real-world transaction streams, or that a separately tuned two-feature model would perform equally poorly. The four daily dev chunks are insufficient for reliable confidence intervals. Compare the direction of this sensitivity with the HAT/NB ablations, but do not pool their differing model-seed and label-seed designs as independent replicates.
+
+**Reproduction (PowerShell, after `run_xgboost.py` supports `--params-json`):**
+
+```powershell
+foreach ($seed in 0..4) {
+    foreach ($variant in @('full', 'no_hour')) {
+        $dropArgs = @()
+        if ($variant -eq 'no_hour') {
+            $dropArgs = @('--drop-features', 'hour_of_day')
+        }
+        python scripts/run_xgboost.py `
+          --data data/paysim.csv `
+          --segment dev `
+          --mode static `
+          --seed $seed `
+          --label-seed 0 `
+          --params-json results/xgboost/optuna_v2_final/static_best_params.json `
+          --out "results/xgboost/ablation/${variant}_seed${seed}.csv" `
+          @dropArgs
+        if ($LASTEXITCODE -ne 0) { throw "Failed: $variant seed=$seed" }
+    }
+}
+```
+
+For each of the ten runs, preserve `<variant>_seed<seed>.csv`, the corresponding `_chunks.csv`, `_config.json`, and `_static_training_log.json`. The summary and daily-chunk CSVs are the main numerical evidence; the config and training logs support reproducibility. The output directory can be ignored by Git, so check repository policy before explicitly adding selected artifacts.
 
 ## Reproduction commands (PowerShell)
 
@@ -129,7 +176,8 @@ The reported `latency_ms` is amortized batch prediction time per transaction; it
 - [x] Agree on XGBoost **3.4.1** and independently reproduce trial #27 with all five model-seed scores matching.
 - [ ] Record the original study machine's exact Python version (`python --version`) in the run provenance.
 - [ ] Commit the corrected code, capture its full Git hash, and add a truthful provenance note for the original uncommitted run.
-- [ ] Run dev ablation **without `hour_of_day`** using the **same fixed best parameters and model/label seeds**; compare with HAT's corresponding ablation. This is a feature sensitivity check, not a new Optuna study.
+- [x] Run the fixed-parameter XGBoost dev ablation **without `hour_of_day`** across model seeds 0–4 (label seed 0); results and reproduction command documented above.
+- [ ] Compare and discuss the XGBoost ablation alongside the HAT/NB feature sensitivity findings in the team report.
 - [ ] Obtain advisor confirmation of Expanding as the primary Batch comparison, Sliding as sensitivity, the exact retraining boundary/window, and the primary feature set.
 - [ ] Only then lock the configuration and run suffix evaluation (Static/Expanding/Sliding, five model seeds); report paired daily-chunk comparisons with appropriate small-sample cautions.
 - [ ] Complete ARF/HAT comparison and broader integration tests.
