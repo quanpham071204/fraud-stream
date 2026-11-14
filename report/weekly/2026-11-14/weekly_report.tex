@@ -1,0 +1,302 @@
+\documentclass[10pt,a4paper]{article}
+\usepackage[margin=1.7cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs,tabularx,array}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{enumitem}
+\usepackage{titlesec}
+\usepackage[hidelinks]{hyperref}
+\usepackage{caption}
+\usepackage{tikz}
+\usetikzlibrary{calc}
+\captionsetup{font=small,labelfont=bf,skip=3pt}
+\setlist{nosep,leftmargin=1.3em}
+\titleformat{\section}{\large\bfseries}{\thesection.}{0.5em}{}
+\titleformat{\subsection}{\normalsize\bfseries}{\thesubsection}{0.5em}{}
+\titlespacing*{\section}{0pt}{8pt}{3pt}
+\titlespacing*{\subsection}{0pt}{5pt}{2pt}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{3pt}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+
+\begin{document}
+
+\begin{titlepage}
+\begin{tikzpicture}[remember picture,overlay,line width=0.4pt]
+  \draw ($(current page.north west)+(2.2,-2.0)$) -- ++(0,-0.6) ($(current page.north west)+(2.2,-2.0)$) -- ++(-0.6,0);
+  \draw ($(current page.north east)+(-2.2,-2.0)$) -- ++(0,-0.6) ($(current page.north east)+(-2.2,-2.0)$) -- ++(0.6,0);
+  \draw ($(current page.south west)+(2.2,2.0)$) -- ++(0,0.6) ($(current page.south west)+(2.2,2.0)$) -- ++(-0.6,0);
+  \draw ($(current page.south east)+(-2.2,2.0)$) -- ++(0,0.6) ($(current page.south east)+(-2.2,2.0)$) -- ++(0.6,0);
+\end{tikzpicture}
+\centering
+\vspace*{1.2cm}
+{\large\bfseries VIETNAM NATIONAL UNIVERSITY -- HO CHI MINH CITY\par}
+\vspace{0.5cm}
+{\large\bfseries HO CHI MINH CITY UNIVERSITY OF TECHNOLOGY\par}
+\vspace{0.3cm}
+{\large $\diamond$\,$\bullet$\,$\diamond$\par}
+\vspace{0.8cm}
+\includegraphics[width=4.6cm]{fig/hcmut_logo.png}\par
+\vspace{1.2cm}
+{\large\bfseries MULTIDISCIPLINARY PROJECT -- SEMESTER 261\par}
+\vspace{0.5cm}
+{\large\bfseries\color[HTML]{00B0F0} WEEKLY PROGRESS REPORT (3 -- 14 NOVEMBER 2026)\par}
+\vspace{0.25cm}
+{\large\bfseries\color[HTML]{E00000} ONLINE MACHINE LEARNING ON TRANSACTION STREAMS\\[2pt] FOR CREDIT CARD FRAUD DETECTION\par}
+\vspace{0.9cm}
+{\large\bfseries GROUP 8 -- CREDIT CARD FRAUD\par}
+\vspace{0.2cm}
+{\large\bfseries SUPERVISORS: MR.\ NGUY\~{\^E}N TRUNG KI\^EN, MR.\ PH\d{A}M HO\`ANG ANH\par}
+\vspace{1.0cm}
+\renewcommand{\arraystretch}{1.35}
+\begin{tabular}{|>{\centering\arraybackslash}p{1.6cm}|>{\centering\arraybackslash}p{7.2cm}|>{\centering\arraybackslash}p{3.4cm}|}
+\hline
+\textbf{No.} & \textbf{Full name} & \textbf{Student ID}\\\hline
+1 & Ph\d{a}m Anh Qu\^an & 2353011\\\hline
+2 & Nguy\~{\^e}n T\^on V\~inh & 2350034\\\hline
+\end{tabular}
+\vfill
+{\large Ho Chi Minh City, 14 November 2026\par}
+\vspace*{1.0cm}
+\end{titlepage}
+\setcounter{page}{1}
+
+{\Large\bfseries Weekly Progress Report -- Group 8 (Credit Card Fraud)}\\[2pt]
+Reporting period: 3 -- 14 November 2026 \textperiodcentered{} Repository: \texttt{quanpham071204/fraud-stream}
+
+\medskip
+\noindent\fbox{\parbox{\dimexpr\linewidth-2\fboxsep-2\fboxrule}{\small
+\textbf{Summary.} This period answers Mr.\ Ki\^en's three requests from the last report. (1) \textbf{Optuna v3/v4}: a controlled
+$2\times2$ rerun (label seed $\times$ \texttt{max\_share\_to\_split}) reproduces all six saved best scores exactly and shows that both factors matter and interact;
+with fixed hyperparameters, dev Pr@$k$ of HAT changes by more than an order of magnitude between label realisations, so single-seed tuning is not reliable.
+(2) \textbf{\texttt{hour\_of\_day} ablation} (only the feature set changes): GaussianNB loses most of its score (0.041\,$\rightarrow$\,0.003 on dev),
+while the HAT variants react in different directions, so the NB-versus-HAT ranking depends on this feature.
+(3) \textbf{Batch baselines}: Static/Expanding/Sliding XGBoost were implemented, two deviations from Protocol v2 were corrected, and a 30-trial,
+5-seed Optuna study on dev selected a configuration with Pr@$k=0.255$ (default 0.248). All results in this report use the tuning and dev
+segments only; the suffix has not been used for any XGBoost run, so H1 is not yet tested.}}
+
+%======================================================================
+\section{Work completed}
+
+\subsection*{1.1 Ph\d{a}m Anh Qu\^an -- review, controlled reruns, ablation}
+\begin{tabularx}{\linewidth}{@{}p{3.3cm}L@{}}
+\toprule
+Item & Result \\
+\midrule
+v3/v4 difference from git &
+Compared \texttt{tune\_hat.py} between the v3 and v4 commits: both already use \texttt{protocol\_delay} (28\,h); the performance-relevant changes are
+label seed $42\rightarrow0$ and \texttt{max\_share\_to\_split} $0.99\rightarrow1.0$ (\S3.3). \\
+\texttt{hour\_of\_day} ablation &
+Added a \texttt{--drop-features} option; GaussianNB and the three default HAT variants with and without the feature, on dev (5 label seeds) and on the
+suffix (label seed 0, 5 HAT seeds), with paired tests (\S3.4). \\
+XGBoost review &
+Reviewed V\~inh's XGBoost branch and found two deviations from Protocol v2: the alert budget used the 0--20\% fraud rate instead of the 0--50\% prefix rate,
+and Batch models were retrained during dev although Table~5 requires dev scoring only. Both were corrected and checked with a permuted-label run (\S3.2). \\
+Independent reruns &
+Re-ran the selected XGBoost configuration on XGBoost 3.4.1 (Python 3.12 and 3.14) and 3.2.0, and recomputed selected factorial and ablation cells with separate code. \\
+Tests & Integration branch: 80 unit tests passing; V\~inh's branch: 59 passing (71 with an added provenance check). \\
+\bottomrule
+\end{tabularx}
+
+\subsection*{1.2 Nguy\~{\^e}n T\^on V\~inh -- XGBoost baselines, Optuna, reproduction}
+\begin{tabularx}{\linewidth}{@{}p{3.3cm}L@{}}
+\toprule
+Item & Result \\
+\midrule
+XGBoost baselines &
+\texttt{run\_xgboost.py} with Static, Expanding and Sliding modes; each model is trained only on labels that have arrived at the training cutoff
+(rows older than cutoff $-\,D$), with the same chunks and alert budget as HAT. Branch \texttt{vinh/xgboost-protocol-fix}. \\
+XGBoost tuning &
+\texttt{tune\_xgboost.py}: TPE (sampler seed 42), 30 trials, objective = mean dev Pr@$k$ over model seeds 0--4, label seed 0, SQLite study storage (\S3.2). \\
+Reproduction of v3/v4 &
+Documented the v3$\rightarrow$v4 changes, pushed the v3 summary CSV and trial logs, and replayed the default and best configurations under both pipelines. \\
+Environment &
+Pinned XGBoost 3.4.1 (requires Python $\ge3.12$) and documented runtime and reproduction steps. \\
+\bottomrule
+\end{tabularx}
+
+%======================================================================
+\section{Response to the supervisor's feedback}
+\begin{tabularx}{\linewidth}{@{}p{4.2cm}L@{}}
+\toprule
+Request & What we did \\
+\midrule
+Too few seeds in Optuna &
+The XGBoost study averages 5 model seeds. For HAT, the factorial (\S3.3) shows that the label realisation changes dev Pr@$k$ more than the hyperparameters do,
+so the next HAT study will average over several label seeds and model seeds (\S4). \\
+Explain the v3/v4 gap by controlled reruns &
+Full $2\times2$ factorial for the default, v3-best and v4-best settings of each variant; every other setting unchanged (\S3.3). \\
+Suffix must not choose hyperparameters; at which stage does tuning happen &
+All tuning uses only the prefix. HAT and NB learn prequentially from the start of the stream and are scored on dev (20--50\%).
+XGBoost candidates are fitted on matured labels from 0--20\% and scored on dev. No suffix row was scored in any tuning or rerun of this report (checked by script). \\
+\texttt{hour\_of\_day} ablation &
+Only the feature set changes (\S3.4). We propose to keep the feature and report the version without it as a sensitivity analysis (\S5). \\
+\bottomrule
+\end{tabularx}
+
+%======================================================================
+\section{Experimental results}
+
+\subsection*{3.1 Setup}
+Same data as the last report: PaySim TRANSFER and CASH\_OUT with the low-volume tail trimmed (2{,}621{,}525 transactions), features
+\texttt{TX\_AMOUNT}, \texttt{is\_transfer}, \texttt{hour\_of\_day}; $D=28$\,h; prefix fraud rate $\pi_{\text{prefix}}=0.0019975$.
+Dev has 4 daily chunks, so every dev result below is descriptive and its confidence intervals are not reliable.
+River 0.26.1, XGBoost 3.4.1, NumPy 2.4.6, pandas 3.0.6.
+
+\subsection*{3.2 XGBoost baselines and tuning (dev only)}
+\textbf{Corrections.} (a) The alert budget $k_c$ now uses $\pi_{\text{prefix}}$ (0--50\%), as for the online models; with the 0--20\% rate one dev day had
+$k=371$ instead of 538. (b) Following Table~5, every mode is fitted once at $t_{20}$ on matured tuning labels and only scored on dev; scheduled
+retraining starts in the suffix after a refit at $t_0$. As a leakage check, the Static default trained on permuted labels reaches Pr@$k=0.0052$ on dev,
+close to the base rate, while the real labels give 0.25.
+
+\begin{minipage}[t]{0.52\linewidth}\vspace{0pt}
+\footnotesize\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lccc@{}}
+\toprule
+Static XGBoost, dev & XGBoost & Pr@$k$ & sd (5 seeds)\\
+\midrule
+Default (100 trees, depth 4, lr 0.1) & 3.4.1 & 0.2483 & 0.0000\\
+Optuna trial 27 & 3.4.1 & \textbf{0.2551} & 0.0013\\
+Optuna trial 27 & 3.2.0 & 0.2536 & --\\
+Default, seed 0 & 3.2.0 & 0.2497 & --\\
+Default, permuted labels & 3.2.0 & 0.0052 & --\\
+\bottomrule
+\end{tabular}
+\captionof{table}{Static XGBoost on dev (4 daily chunks, label seed 0).}
+\label{tab:xgb}
+\end{minipage}\hfill
+\begin{minipage}[t]{0.45\linewidth}\vspace{0pt}
+\small
+\textbf{Search space:} \texttt{max\_depth} 3--10, learning rate 0.01--0.3 (log), 50--300 trees, subsample and column sample 0.6--1.0,
+\texttt{scale\_pos\_weight} 1--100 (log). The study took 19.7\,min (39.4\,s per trial).
+\textbf{Selected (trial 27):} depth 3, lr 0.106, 123 trees, subsample 0.856, column sample 0.696, \texttt{scale\_pos\_weight} 2.76.
+\end{minipage}
+
+\begin{itemize}
+\item The tuned setting is only 0.007 above the default, on 4 days and one label realisation; we do not claim a tuning gain.
+\item The selected \texttt{max\_depth}$=3$ lies on the lower bound of the search space; the shallow optimum will be stated in the final report.
+\item The default has zero seed variance because it uses no row or column subsampling.
+\item Scores depend on the XGBoost version (0.2551 on 3.4.1 versus 0.2536 on 3.2.0 for the same setting). The 3.4.1 scores were reproduced seed by seed on Python 3.12.10 and 3.14.0, so we pin XGBoost 3.4.1.
+\item With identical settings, Static, Expanding and Sliding give identical dev predictions, because under Table~5 all three are fitted once at $t_{20}$. They differ only in the suffix.
+\end{itemize}
+
+\subsection*{3.3 Controlled rerun of Optuna v3/v4 (HAT, dev)}
+Each variant was run with its default, v3-best and v4-best hyperparameters under all four combinations of label seed (42, 0) and
+\texttt{max\_share\_to\_split} (0.99, 1.0), HAT seed 42, everything else fixed. The v3 study corresponds to (42, 0.99) and v4 to (0, 1.0).
+
+\begin{center}
+\footnotesize\setlength{\tabcolsep}{5pt}
+\begin{tabular}{@{}llcccc@{}}
+\toprule
+& & \multicolumn{2}{c}{label seed 42} & \multicolumn{2}{c}{label seed 0}\\
+\cmidrule(lr){3-4}\cmidrule(lr){5-6}
+Variant & Hyperparameters & share 0.99 (v3) & share 1.0 & share 0.99 & share 1.0 (v4)\\
+\midrule
+Info-gain/NBA & default = v3 best & \textbf{0.0559} & 0.0011 & 0.0011 & 0.0023\\
+              & v4 best & 0.0045 & 0.0027 & 0.0619 & \textbf{0.0318}\\
+\midrule
+Gini/MC & default & 0.0671 & 0.0008 & 0.0117 & 0.0017\\
+        & v3 best & \textbf{0.0705} & 0.0050 & 0.0004 & 0.0113\\
+        & v4 best & 0.0570 & 0.0016 & 0.0105 & \textbf{0.0562}\\
+\midrule
+Hellinger/NBA & default & 0.0513 & 0.0118 & 0.0816 & 0.0024\\
+              & v3 best & \textbf{0.0622} & 0.0032 & 0.0594 & 0.0147\\
+              & v4 best & 0.0622 & 0.0015 & 0.0594 & \textbf{0.0210}\\
+\bottomrule
+\end{tabular}
+\captionof{table}{Dev Pr@$k$ (4 daily chunks, HAT seed 42). Bold: the six scores reported by the v3 and v4 studies, all reproduced exactly. For Info-gain the v3 best trial was the default.}
+\label{tab:factorial}
+\end{center}
+
+\begin{itemize}
+\item \textbf{Both factors matter and they interact.} Moving the v3-best settings to the v4 pipeline lowers dev Pr@$k$ by 0.054 (Info-gain), 0.059 (Gini) and 0.047 (Hellinger);
+re-tuning on the v4 pipeline then recovers 0.029, 0.045 and 0.006. Neither factor alone explains the gap, and the size of each effect differs between variants.
+\item \textbf{The label realisation dominates.} With fixed hyperparameters, changing only the label seed moves dev Pr@$k$ from 0.0559 to 0.0011 (Info-gain default) or from 0.0004 to 0.0705 (Gini v3 best).
+Several low cells (0.0011) are trees that never split, which rank at random. Hyperparameters tuned on one label realisation therefore do not transfer reliably.
+\item Only one HAT seed was used; the gap is described, not tested.
+\end{itemize}
+
+\subsection*{3.4 \texttt{hour\_of\_day} ablation}
+Only the feature set changes; the labels learned are identical between the paired runs (checked per label seed).
+
+\begin{center}
+\includegraphics[width=0.74\linewidth]{fig/ablation_dev.pdf}
+\captionof{figure}{Dev Pr@$k$ per label seed (0--4), with and without \texttt{hour\_of\_day}; HAT seed 42, default settings, \texttt{max\_share\_to\_split}$=0.99$.}
+\label{fig:abl}
+\end{center}
+
+\begin{minipage}[t]{0.47\linewidth}\vspace{0pt}
+\footnotesize\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{@{}lccc@{}}
+\toprule
+Dev, 5 label seeds & with & without & up/down/tie\\
+\midrule
+GaussianNB & 0.0409 & 0.0033 & 0/5/0\\
+HAT info-gain/NBA & 0.0051 & 0.0397 & 5/0/0\\
+HAT gini/MC & 0.0244 & 0.0101 & 3/2/0\\
+HAT hellinger/NBA & 0.0399 & 0.0149 & 0/4/1\\
+\bottomrule
+\end{tabular}
+\captionof{table}{Mean dev Pr@$k$ over label seeds 0--4.}
+\end{minipage}\hfill
+\begin{minipage}[t]{0.5\linewidth}\vspace{0pt}
+\footnotesize\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+Suffix, label seed 0 & with & without & $\Delta$ vs NB (without) & $p_{\text{Holm}}$\\
+\midrule
+GaussianNB & 0.0528 & 0.0109 & -- & --\\
+HAT info-gain/NBA & 0.0071 & 0.0247 & $+0.0137$ & 0.33\\
+HAT gini/MC & 0.0273 & 0.0243 & $+0.0134$ & 0.33\\
+HAT hellinger/NBA & 0.0206 & 0.0118 & $+0.0008$ & 0.74\\
+\bottomrule
+\end{tabular}
+\captionof{table}{Suffix Pr@$k$ (8 days, mean of HAT seeds 0--4).}
+\end{minipage}
+
+\begin{itemize}
+\item \textbf{GaussianNB depends on the feature}: without it, its Pr@$k$ falls by 92\% on dev and 79\% on the suffix, and it is no longer ahead of HAT.
+With the feature, NB is ahead of every HAT variant on the suffix ($p_{\text{Holm}}=0.023$--$0.047$); without it, no difference is significant.
+NB gives the same score for every label seed, so its ``5 of 5'' is one result repeated, not five confirmations.
+\item \textbf{HAT reacts in different directions}: Info-gain improves for all label seeds, Hellinger drops or ties (the tie has both runs at the random level), and Gini depends on the label seed.
+\item \textbf{Other causes.} HAT produces few distinct scores, so the alert threshold falls inside a tie in almost every daily chunk (all Gini and Info-gain runs, 97.5\% of Hellinger runs), against none for NB;
+Pr@$k$ then reflects the expected value of a random tie-break. Six of the 40 dev ablation cells score exactly 0.0011, the level of a tree that never splits and ranks at random.
+\item The HAT/NB suffix scores were already reported last week and are not used for selection; they are descriptive (one label seed, 8 days, CIs unreliable).
+The default HAT runs differ slightly from the last report (Gini 0.027 versus 0.029); the source of the difference is not yet identified.
+\end{itemize}
+
+\subsection*{3.5 Adaptive Random Forest (default settings, dev)}
+River ARF with default settings, label seed 0, model seeds 0--4: dev Pr@$k=0.0060$ (sd 0.0017), With the same label seed and features (HAT seed 42), GaussianNB reaches 0.0409, HAT hellinger/NBA 0.0816, HAT gini/MC 0.0117 and HAT info-gain/NBA 0.0011 (a tree that never splits), so ARF is above only the degenerate Info-gain run.
+ARF has not been tuned. Runtime (13--14\,min per run) was measured with three runs in parallel and is not a cost benchmark.
+
+%======================================================================
+\section{Plan for next week (15 -- 21 November)}
+\begin{tabularx}{\linewidth}{@{}p{3.3cm}L@{}}
+\toprule
+Member & Tasks \\
+\midrule
+Ph\d{a}m Anh Qu\^an &
+Merge the corrected XGBoost code into \texttt{main}.
+After the decisions in \S5: run the locked suffix once (online models and the selected batch reference, 5 seeds) and compute H1 ($\delta$ from Eq.~(1), paired tests with Holm).
+Repeat the ablation with several HAT seeds for each label seed. \\
+Nguy\~{\^e}n T\^on V\~inh &
+Run the XGBoost ablation without \texttt{hour\_of\_day} (same setting and seeds as trial 27, dev only).
+Integrate ARF into the shared evaluation script and tune it on dev.
+Re-run the HAT tuning with an objective averaged over several label seeds and model seeds. \\
+Both & Next weekly report on 21 November. \\
+\bottomrule
+\end{tabularx}
+
+%======================================================================
+\section{Decisions requested from Mr.\ Ki\^en}
+Before opening the suffix we would like to fix three points:
+\begin{enumerate}
+\item \textbf{XGBoost setting}: trial 27 on XGBoost 3.4.1 (\S3.2).
+\item \textbf{Batch reference for H1}: we propose Expanding XGBoost (retrained daily on all matured labels), with Static as the lower bound and Sliding as a secondary analysis.
+\item \textbf{\texttt{hour\_of\_day}}: we propose to keep it in the main feature set, since it is not leakage, and report the results without it as a sensitivity analysis together with the PaySim night-time pattern.
+\end{enumerate}
+
+\end{document}
