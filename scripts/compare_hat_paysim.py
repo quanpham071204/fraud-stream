@@ -17,6 +17,7 @@ and one row per chunk to --chunks-out (input of sensitivity_report.py).
 from __future__ import annotations
 
 import argparse
+import hashlib
 import itertools
 import os
 import re
@@ -27,7 +28,7 @@ from concurrent.futures import ProcessPoolExecutor, as_completed
 import pandas as pd
 from river import forest, naive_bayes, tree
 
-from fraudstream.datasets import CONFIGS, load_paysim
+from fraudstream.datasets import CONFIGS, PAYSIM_FEATURES, load_paysim, select_features
 from fraudstream.evaluation import precision_recall_at_k, prequential, windowed_pr_auc
 from fraudstream.labels import (
     OBSERVED_COL, TIME_COL, add_protocol_labels, matured, protocol_delay, protocol_splits, segment,
@@ -54,8 +55,6 @@ def configs(seeds):
     yield "gaussian_nb", None, 0
     for seed in seeds:
         yield "arf", "arf", seed
-        yield "xgb_static", "xgb_static", seed
-        yield "xgb_batch", "xgb_batch", seed
     for (name, params), share, seed in itertools.product(HAT_VARIANTS.items(), [0.99, 1.0], seeds):
         yield f"hat_{name}_share{share}", dict(params, max_share_to_split=share), seed
     for (name, tuned), seed in itertools.product(TUNED_V4.items(), seeds):
@@ -73,40 +72,6 @@ def make_model(params, seed):
     return tree.HoeffdingAdaptiveTreeClassifier(**params, seed=seed, memory_estimate_period=10**9)
 
 
-def xgb_records(df, features, splits, delay, seed, *, batch):
-    from xgboost import XGBClassifier
-
-    started = time.perf_counter()
-    records = []
-    retrain_every = CONFIGS["paysim"].retrain_every
-    for name, start in (("dev", splits.t20), ("suffix", splits.t0)):
-        part = segment(df, splits, name)
-        if part.empty:
-            continue
-        times = part[TIME_COL]
-        if batch:
-            windows = part.groupby((times - start) // retrain_every, sort=True)
-        else:
-            windows = [(0, part)]
-        for index, window in windows:
-            cutoff = start + index * retrain_every
-            train = matured(df, cutoff, delay)
-            labels = train[OBSERVED_COL]
-            scored = window[["TRANSACTION_ID", TIME_COL, "TX_FRAUD"]].copy()
-            if labels.nunique() < 2:
-                # A binary classifier cannot be fitted before both classes arrive.
-                scored["score"] = float(labels.iloc[0]) if len(labels) else 0.0
-            else:
-                model = XGBClassifier(
-                    objective="binary:logistic", tree_method="hist",
-                    random_state=seed, n_jobs=1,
-                )
-                model.fit(train[features], labels)
-                scored["score"] = model.predict_proba(window[features])[:, 1]
-            records.append(scored)
-    result = pd.concat(records, ignore_index=True)
-    result.attrs["elapsed_s"] = time.perf_counter() - started
-    return result
 
 
 _DATA = {}
@@ -115,15 +80,10 @@ _DATA = {}
 def run(job):
     name, params, seed = job
     df, features, splits, prefix_rate = _DATA["df"], _DATA["features"], _DATA["splits"], _DATA["rate"]
-    model = None
-    if name in ("xgb_static", "xgb_batch"):
-        rec = xgb_records(df, features, splits, _DATA["delay"], seed, batch=name == "xgb_batch")
-    else:
-        model = make_model(params, seed)
-        rec = prequential(df, model, features)
+    model = make_model(params, seed)
+    rec = prequential(df, model, features)
     cfg = CONFIGS["paysim"]
     # These are WHOLE-STREAM costs (prefix + dev + suffix), not segment costs.
-    # XGBoost's legacy path does not record per-transaction latency/update costs.
     elapsed = rec.attrs.get("elapsed_s")
     latency = rec["latency_ms"].to_numpy() if "latency_ms" in rec else np.array([])
     costs = {
@@ -137,7 +97,10 @@ def run(job):
         "fraud_labels_learned": rec.attrs.get("fraud_labels_learned"),
         "noisy_labels_learned": rec.attrs.get("noisy_labels_learned"),
         "cost_scope": "whole_stream",
-        "label_seed": 0,
+        "label_seed": _DATA["label_seed"],
+        "features": "|".join(features),
+        "dataset_sha256": _DATA["dataset_sha256"],
+        "latency_method": rec.attrs.get("latency_method", "per_transaction"),
     }
     rows, chunk_rows = [], []
     for seg in ["dev", "suffix"]:
@@ -166,19 +129,24 @@ def run(job):
                 **costs,
             })
             chunk_rows.append(prk.rename_axis("chunk_start").reset_index().assign(
-                config=name, seed=seed, segment=seg, chunk_h=hours, prefix_fraud_rate=prefix_rate))
+                config=name, seed=seed, label_seed=_DATA["label_seed"], features="|".join(features),
+                dataset_sha256=_DATA["dataset_sha256"],
+                segment=seg, chunk_h=hours, prefix_fraud_rate=prefix_rate))
     print(f"done {name} seed={seed} suffix Pr@k={rows[2]['precision_at_k']:.4f} "
           f"lift(6h)={rows[3]['lift_at_k']:.1f} leaves={rows[0]['n_leaves']} "
           f"{rec.attrs['elapsed_s']:.0f}s", flush=True)
     return rows, pd.concat(chunk_rows, ignore_index=True)
 
 
-def init(data_path):
+def init(data_path, drop_features=(), label_seed=0):
     df, features = load_paysim(data_path)
+    features = select_features(features, drop_features)
     delay = protocol_delay(df)
-    df = add_protocol_labels(df, delay, seed=0)
+    df = add_protocol_labels(df, delay, seed=label_seed)
     splits = protocol_splits(df)
-    _DATA.update(df=df, features=features, splits=splits, delay=delay,
+    with open(data_path, "rb") as source:
+        digest = hashlib.file_digest(source, "sha256").hexdigest()
+    _DATA.update(dataset_sha256=digest, df=df, features=features, splits=splits, delay=delay, label_seed=label_seed,
                  rate=float(segment(df, splits, "prefix")["TX_FRAUD"].mean()))
 
 
@@ -193,12 +161,22 @@ def main():
     p.add_argument("--seeds", type=int, default=5)
     p.add_argument("--workers", type=int, default=min(2, os.cpu_count() or 1),
                    help="Each worker loads a full copy of PaySim; default 2")
+    p.add_argument("--drop-features", default="")
+    p.add_argument("--label-seed", type=int, default=0)
     args = p.parse_args()
+    drop = [f.strip() for f in args.drop_features.split(",") if f.strip()]
+    try:
+        features = select_features(PAYSIM_FEATURES, drop)
+    except ValueError as e:
+        p.error(str(e))
 
     chunks_out = args.chunks_out or re.sub(r"(\.csv)?$", "_chunks.csv", args.out, count=1)
     if args.seeds < 1 or args.workers < 1:
         p.error("--seeds and --workers must be positive")
     jobs = [j for j in configs(range(args.seeds)) if re.search(args.configs, j[0])]
+    if not jobs:
+        p.error("No online configurations matched; XGBoost dev uses run_xgboost.py, "
+                "and suffix requires a separate locked-configuration workflow")
     os.makedirs(os.path.dirname(args.out) or ".", exist_ok=True)
     # A run is complete only when BOTH outputs contain it.
     # Refuse an inconsistent partial state instead of silently duplicating rows.
@@ -209,6 +187,21 @@ def main():
     if summary_exists:
         prev = pd.read_csv(args.out)
         prev_chunks = pd.read_csv(chunks_out)
+        for frame in (prev, prev_chunks):
+            if not {"features", "label_seed"}.issubset(frame.columns):
+                raise RuntimeError("Existing CSV lacks feature/label seed metadata; use new paths")
+            if (not frame["features"].eq("|".join(features)).all()
+                    or not frame["label_seed"].eq(args.label_seed).all()):
+                raise RuntimeError("Cannot resume with different features or label seed")
+        with open(args.data, "rb") as source:
+            digest = hashlib.file_digest(source, "sha256").hexdigest()
+        for frame in (prev, prev_chunks):
+            if "dataset_sha256" not in frame or not frame["dataset_sha256"].eq(digest).all():
+                raise RuntimeError("Cannot resume with a different dataset or missing data hash")
+        summary_jobs = set(zip(prev["config"], prev["seed"]))
+        chunk_jobs = set(zip(prev_chunks["config"], prev_chunks["seed"]))
+        if summary_jobs != chunk_jobs:
+            raise RuntimeError("Orphan summary/chunk jobs; repair outputs before resume")
         required_costs = {"update_s", "latency_p99_ms", "throughput_tx_per_s", "cost_scope"}
         if not required_costs.issubset(prev.columns):
             raise RuntimeError("Existing summary is from an older schema without cost metrics. "
@@ -231,7 +224,7 @@ def main():
     jobs = [j for j in jobs if (j[0], j[2]) not in done]
     os.makedirs(os.path.dirname(chunks_out) or ".", exist_ok=True)
     print(f"{len(jobs)} runs on {args.workers} workers", flush=True)
-    with ProcessPoolExecutor(args.workers, initializer=init, initargs=(args.data,)) as ex:
+    with ProcessPoolExecutor(args.workers, initializer=init, initargs=(args.data, drop, args.label_seed)) as ex:
         for fut in as_completed([ex.submit(run, j) for j in jobs]):
             rows, chunk_rows = fut.result()
             # Per-chunk rows first, so a run counted as done in --out has them.
