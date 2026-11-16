@@ -1,0 +1,24 @@
+{
+  "mode": "static",
+  "best_trial_number": 16,
+  "best_dev_precision_at_k": 0.191651576323093,
+  "best_params": {
+    "max_depth": 3,
+    "learning_rate": 0.07541030480858339,
+    "n_estimators": 119,
+    "subsample": 0.7860312066918325,
+    "colsample_bytree": 0.9896099067938324,
+    "scale_pos_weight": 25.044338405788068
+  },
+  "completed_trials": 30,
+  "model_seeds": [
+    0
+  ],
+  "features": [
+    "TX_AMOUNT",
+    "is_transfer",
+    "hour_of_day"
+  ],
+  "sampler_seed": 42,
+  "metadata_file": "static_metadata.json"
+}

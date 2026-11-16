@@ -1,0 +1,10 @@
+[
+  {
+    "cutoff": "2020-01-06 13:00:00",
+    "max_train_time_exclusive": "2020-01-05 09:00:00",
+    "window_start_inclusive": "2020-01-01 01:00:00",
+    "n_train": 463356,
+    "fraud_labels_train": 1176,
+    "noisy_labels_train": 60
+  }
+]

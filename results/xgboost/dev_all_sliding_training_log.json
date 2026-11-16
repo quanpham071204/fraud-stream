@@ -1,0 +1,42 @@
+[
+  {
+    "cutoff": "2020-01-06 13:00:00",
+    "max_train_time_exclusive": "2020-01-05 09:00:00",
+    "window_start_inclusive": "2019-12-27 23:00:00",
+    "n_train": 463356,
+    "fraud_labels_train": 1176,
+    "noisy_labels_train": 60
+  },
+  {
+    "cutoff": "2020-01-07 13:00:00",
+    "max_train_time_exclusive": "2020-01-06 09:00:00",
+    "window_start_inclusive": "2019-12-28 23:00:00",
+    "n_train": 466209,
+    "fraud_labels_train": 1406,
+    "noisy_labels_train": 74
+  },
+  {
+    "cutoff": "2020-01-08 13:00:00",
+    "max_train_time_exclusive": "2020-01-07 09:00:00",
+    "window_start_inclusive": "2019-12-29 23:00:00",
+    "n_train": 662155,
+    "fraud_labels_train": 1647,
+    "noisy_labels_train": 87
+  },
+  {
+    "cutoff": "2020-01-09 13:00:00",
+    "max_train_time_exclusive": "2020-01-08 09:00:00",
+    "window_start_inclusive": "2019-12-30 23:00:00",
+    "n_train": 848275,
+    "fraud_labels_train": 1897,
+    "noisy_labels_train": 99
+  },
+  {
+    "cutoff": "2020-01-10 13:00:00",
+    "max_train_time_exclusive": "2020-01-09 09:00:00",
+    "window_start_inclusive": "2019-12-31 23:00:00",
+    "n_train": 1045328,
+    "fraud_labels_train": 2144,
+    "noisy_labels_train": 110
+  }
+]

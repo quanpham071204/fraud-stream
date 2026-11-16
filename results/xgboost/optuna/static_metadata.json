@@ -1,0 +1,29 @@
+{
+  "dataset_sha256": "16910f90577b0d981bf8ff289714510bb89bc71bff7d3f220f024e287e4eea6b",
+  "rows": 2621525,
+  "prefix_rows": 1299655,
+  "t20": "2020-01-06 13:00:00",
+  "t0": "2020-01-10 15:00:00",
+  "delay": "1 days 04:00:00",
+  "chunk": "1 days 00:00:00",
+  "retrain_every": "1 days 00:00:00",
+  "features": [
+    "TX_AMOUNT",
+    "is_transfer",
+    "hour_of_day"
+  ],
+  "alpha": 1.0,
+  "prefix_fraud_rate": 0.0028988385549347092,
+  "model_seeds": [
+    0
+  ],
+  "label_seed": 0,
+  "sampler_seed": 42,
+  "search_space_version": "xgb-v1-depth3-10-est50-300-spw1-100",
+  "objective": "mean over model seeds of mean dev daily precision@k",
+  "split": "dev_only",
+  "xgboost": "3.4.1",
+  "optuna": "5.0.0",
+  "git_commit": "215170a5d13aa836fc9e2abedd2c9853a65fdd69",
+  "mode": "static"
+}
