@@ -1,0 +1,59 @@
+{
+  "dataset_sha256": "16910f90577b0d981bf8ff289714510bb89bc71bff7d3f220f024e287e4eea6b",
+  "rows": 2621525,
+  "prefix_rows": 1299655,
+  "t20": "2020-01-06 13:00:00",
+  "t0": "2020-01-10 15:00:00",
+  "delay": "1 days 04:00:00",
+  "chunk": "1 days 00:00:00",
+  "features": [
+    "TX_AMOUNT",
+    "is_transfer",
+    "hour_of_day"
+  ],
+  "prefix_fraud_rate": 0.0019974531702644164,
+  "alpha": 1.0,
+  "label_seed": 0,
+  "stage1_model_seed": 0,
+  "stage2_model_seeds": [
+    0,
+    1,
+    2,
+    3,
+    4
+  ],
+  "stage1_trials": 30,
+  "top_n": 5,
+  "sampler_seed": 42,
+  "search_space": {
+    "n_models": [
+      5,
+      10,
+      15
+    ],
+    "max_features": [
+      1,
+      2,
+      3
+    ],
+    "lambda_value": [
+      2,
+      4,
+      6
+    ],
+    "grace_period": [
+      50,
+      100,
+      200
+    ]
+  },
+  "search_space_version": "arf-v1-small-categorical",
+  "tie_atol": 1e-12,
+  "objective": "mean DEV daily tie-aware precision@k (stage1 one seed, stage2 five seeds)",
+  "split": "dev_only",
+  "learning": "prequential_delayed_observed_labels",
+  "river": "0.26.1",
+  "optuna": "5.0.0",
+  "python": "3.14.0",
+  "git_commit": "36cca02520eebecc6f1c2ba88736834d30468649"
+}

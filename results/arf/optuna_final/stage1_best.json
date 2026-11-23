@@ -1,0 +1,12 @@
+{
+  "trial": 29,
+  "dev_precision_at_k": 0.014292134096850928,
+  "params": {
+    "n_models": 15,
+    "max_features": 2,
+    "lambda_value": 6,
+    "grace_period": 50
+  },
+  "complete_trials": 30,
+  "note": "Stage 1 is screening only; NOT the final selected configuration"
+}

@@ -1,0 +1,21 @@
+{
+  "selected_config": "trial_027",
+  "params": {
+    "n_models": 15,
+    "max_features": 2,
+    "lambda_value": 2,
+    "grace_period": 50
+  },
+  "mean_dev_precision_at_k": 0.011292162070582146,
+  "model_seeds": [
+    0,
+    1,
+    2,
+    3,
+    4
+  ],
+  "label_seed": 0,
+  "selection_rule": "highest 5-seed mean dev daily Pr@k; ties favor default",
+  "tie_atol": 1e-12,
+  "note": "Selected on DEV; not a suffix/H1 score. Default params={} means River defaults."
+}

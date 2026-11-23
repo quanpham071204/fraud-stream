@@ -1,0 +1,7 @@
+config,stage1_trial,stage1_precision_at_k,mean_dev_precision_at_k,std_dev_precision_at_k,n_model_seeds,params
+trial_027,27.0,0.013513202854509715,0.011292162070582146,0.0039758670179831195,5,"{""grace_period"":50,""lambda_value"":2,""max_features"":2,""n_models"":15}"
+trial_029,29.0,0.014292134096850928,0.008907239372771804,0.00480292768299464,5,"{""grace_period"":50,""lambda_value"":6,""max_features"":2,""n_models"":15}"
+trial_019,19.0,0.009578623521496616,0.008842734498518422,0.001012336614884124,5,"{""grace_period"":100,""lambda_value"":4,""max_features"":3,""n_models"":15}"
+trial_022,22.0,0.010985077056121484,0.00874873292968846,0.0020181091869985396,5,"{""grace_period"":50,""lambda_value"":4,""max_features"":2,""n_models"":15}"
+trial_003,3.0,0.00979245690377453,0.007964297342026605,0.0038322512637741506,5,"{""grace_period"":50,""lambda_value"":4,""max_features"":3,""n_models"":15}"
+default,,,0.006003815506127915,0.0017463292132807032,5,{}

@@ -1,0 +1,13 @@
+{
+  "config": "default",
+  "params": {},
+  "model_seed": 0,
+  "label_seed": 0,
+  "precision_at_k": 0.0065953131061300425,
+  "recall_at_k": 0.008680798654644883,
+  "n_chunks": 4,
+  "elapsed_s": 681.9205203999882,
+  "labels_learned": 1052810,
+  "fraud_labels_learned": 2324,
+  "max_tied_at_k": 5706
+}

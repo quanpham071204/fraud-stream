@@ -1,0 +1,75 @@
+{
+  "candidates": [
+    {
+      "id": "trial_029",
+      "stage1_trial": 29,
+      "stage1_precision_at_k": 0.014292134096850928,
+      "params": {
+        "n_models": 15,
+        "max_features": 2,
+        "lambda_value": 6,
+        "grace_period": 50
+      }
+    },
+    {
+      "id": "trial_027",
+      "stage1_trial": 27,
+      "stage1_precision_at_k": 0.013513202854509715,
+      "params": {
+        "n_models": 15,
+        "max_features": 2,
+        "lambda_value": 2,
+        "grace_period": 50
+      }
+    },
+    {
+      "id": "trial_022",
+      "stage1_trial": 22,
+      "stage1_precision_at_k": 0.010985077056121484,
+      "params": {
+        "n_models": 15,
+        "max_features": 2,
+        "lambda_value": 4,
+        "grace_period": 50
+      }
+    },
+    {
+      "id": "trial_003",
+      "stage1_trial": 3,
+      "stage1_precision_at_k": 0.00979245690377453,
+      "params": {
+        "n_models": 15,
+        "max_features": 3,
+        "lambda_value": 4,
+        "grace_period": 50
+      }
+    },
+    {
+      "id": "trial_019",
+      "stage1_trial": 19,
+      "stage1_precision_at_k": 0.009578623521496616,
+      "params": {
+        "n_models": 15,
+        "max_features": 3,
+        "lambda_value": 4,
+        "grace_period": 100
+      }
+    },
+    {
+      "id": "default",
+      "stage1_trial": null,
+      "stage1_precision_at_k": null,
+      "params": {}
+    }
+  ],
+  "model_seeds": [
+    0,
+    1,
+    2,
+    3,
+    4
+  ],
+  "label_seed": 0,
+  "tie_atol": 1e-12,
+  "selection_rule": "highest 5-seed mean dev daily Pr@k; ties favor default"
+}

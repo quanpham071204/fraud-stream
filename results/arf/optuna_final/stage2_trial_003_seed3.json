@@ -1,0 +1,18 @@
+{
+  "config": "trial_003",
+  "params": {
+    "n_models": 15,
+    "max_features": 3,
+    "lambda_value": 4,
+    "grace_period": 50
+  },
+  "model_seed": 3,
+  "label_seed": 0,
+  "precision_at_k": 0.001183856458901782,
+  "recall_at_k": 0.0016093987783496295,
+  "n_chunks": 4,
+  "elapsed_s": 1058.692905999982,
+  "labels_learned": 1052810,
+  "fraud_labels_learned": 2324,
+  "max_tied_at_k": 39340
+}
