@@ -1,0 +1,4 @@
+variant,config,model_params,mean_dev_precision_at_k,model_seeds,label_seed,note
+gini,trial_025,"{'split_criterion': 'gini', 'leaf_prediction': 'mc', 'max_share_to_split': 1.0, 'grace_period': 100, 'delta': 3.1338365727321063e-07, 'tau': 0.07551764617225368, 'nb_threshold': 0}",0.027509840646522142,"[0, 1, 2, 3, 4]",0,DEV selection only
+hellinger,trial_003,"{'split_criterion': 'hellinger', 'leaf_prediction': 'nba', 'max_share_to_split': 1.0, 'grace_period': 500, 'delta': 1.2173252504194038e-06, 'tau': 0.06331731119758383, 'nb_threshold': 10}",0.006841076693068731,"[0, 1, 2, 3, 4]",0,DEV selection only
+info_gain,trial_021,"{'split_criterion': 'info_gain', 'leaf_prediction': 'nba', 'max_share_to_split': 1.0, 'grace_period': 100, 'delta': 1.3253210965336259e-09, 'tau': 0.054538131796210594, 'nb_threshold': 0}",0.014565685324525526,"[0, 1, 2, 3, 4]",0,DEV selection only

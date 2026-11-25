@@ -1,0 +1,23 @@
+{
+  "variant": "hellinger",
+  "config": "trial_003",
+  "model_params": {
+    "split_criterion": "hellinger",
+    "leaf_prediction": "nba",
+    "max_share_to_split": 1.0,
+    "grace_period": 500,
+    "delta": 1.2173252504194038e-06,
+    "tau": 0.06331731119758383,
+    "nb_threshold": 10
+  },
+  "mean_dev_precision_at_k": 0.006841076693068731,
+  "model_seeds": [
+    0,
+    1,
+    2,
+    3,
+    4
+  ],
+  "label_seed": 0,
+  "note": "DEV selection only"
+}

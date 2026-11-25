@@ -1,0 +1,77 @@
+{
+  "selected_rows": 2621525,
+  "prefix_rows": 1299655,
+  "start": "2020-01-01 01:00:00",
+  "t20": "2020-01-06 13:00:00",
+  "t0": "2020-01-10 15:00:00",
+  "end": "2020-01-18 19:00:00",
+  "delay": "1 days 04:00:00",
+  "chunk": "1 days 00:00:00",
+  "n_dev_chunks": 4,
+  "prefix_fraud_rate": 0.0019974531702644164,
+  "seed": 0,
+  "label_seed": 0,
+  "sampler_seed": 42,
+  "bootstrap_seed": 0,
+  "max_share_to_split": 1.0,
+  "track_memory": false,
+  "slow_trial_seconds": 3600,
+  "memory_estimate_period": 1299656,
+  "memory_workaround": "defer periodic memory checks beyond prefix; no periodic cap enforcement",
+  "fraction": 1.0,
+  "alpha": 1.0,
+  "features": [
+    "TX_AMOUNT",
+    "is_transfer",
+    "hour_of_day"
+  ],
+  "dataset_sha256": "16910f90577b0d981bf8ff289714510bb89bc71bff7d3f220f024e287e4eea6b",
+  "prefix_sha256": "fe1fe8ff7d6da134749539bddceb9c48053af6672d42e21ba9200a6fd3aadb17",
+  "code_sha256": "d40016db0deab4d547eb998d68942c09637131f0b0e6e78a74805a4ae5939bb1",
+  "search_space": {
+    "grace_period": [
+      50,
+      100,
+      200,
+      500,
+      1000
+    ],
+    "delta": [
+      1e-09,
+      0.001
+    ],
+    "tau": [
+      0.01,
+      0.1
+    ],
+    "nb_threshold": [
+      0,
+      10,
+      30,
+      100
+    ]
+  },
+  "default_params": {
+    "grace_period": 200,
+    "delta": 1e-07,
+    "tau": 0.05,
+    "nb_threshold": 0
+  },
+  "tie_policy": "expected hits under uniform random tie breaking at k",
+  "versions": {
+    "python": "3.14.0",
+    "river": "0.26.1",
+    "optuna": "5.0.0",
+    "pandas": "3.1.0",
+    "numpy": "2.5.4"
+  },
+  "stage1_trials": 30,
+  "stage2_seeds": [
+    0,
+    1,
+    2,
+    3,
+    4
+  ],
+  "objective": "mean dev chunk precision@k; delayed-label continuous learning"
+}

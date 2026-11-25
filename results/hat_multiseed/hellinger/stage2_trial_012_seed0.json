@@ -1,0 +1,15 @@
+{
+  "model_seed": 0,
+  "label_seed": 0,
+  "precision_at_k": 0.013862127310391395,
+  "recall_at_k": 0.019658245194197652,
+  "n_chunks": 4,
+  "ci_reliable": false,
+  "max_tied_at_k": 47868,
+  "n_leaves": 5,
+  "height": 5,
+  "elapsed_s": 197.99320450000232,
+  "labels_learned": 1052810.0,
+  "fraud_labels_learned": 2324.0,
+  "peak_memory_mb": null
+}

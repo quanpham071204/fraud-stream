@@ -1,0 +1,23 @@
+{
+  "variant": "gini",
+  "config": "trial_025",
+  "model_params": {
+    "split_criterion": "gini",
+    "leaf_prediction": "mc",
+    "max_share_to_split": 1.0,
+    "grace_period": 100,
+    "delta": 3.1338365727321063e-07,
+    "tau": 0.07551764617225368,
+    "nb_threshold": 0
+  },
+  "mean_dev_precision_at_k": 0.027509840646522142,
+  "model_seeds": [
+    0,
+    1,
+    2,
+    3,
+    4
+  ],
+  "label_seed": 0,
+  "note": "DEV selection only"
+}
