@@ -202,10 +202,11 @@ def cmd_online(args):
 
 
 # ---------------------------------------------------------------- analyze
-def per_chunk(out_dir: Path, sub: str, model: str) -> pd.Series:
-    files = sorted((out_dir / sub).glob(f"{model}_seed*_chunks.csv"))
-    if not files:
-        raise SystemExit(f"no results for {model} in {sub}")
+def per_chunk(out_dir: Path, sub: str, model: str, seeds) -> pd.Series:
+    files = [out_dir / sub / f"{model}_seed{s}_chunks.csv" for s in seeds]
+    missing = [f.name for f in files if not f.exists()]
+    if missing:  # never conclude H1 from a partial set of the locked seeds
+        raise SystemExit(f"missing locked-seed results for {model} in {sub}: {missing}")
     d = pd.concat(pd.read_csv(f) for f in files)
     d = d[d["segment"] == "suffix"]
     d["chunk_start"] = pd.to_datetime(d["chunk_start"])
@@ -216,12 +217,12 @@ def cmd_analyze(args):
     out_dir = Path(args.out_dir)
     lock = read_lock(out_dir)
     delta = lock["margin"]["delta"]
-    online_names = {c["name"] for c in lock["online_candidates"]}
     series = {}
-    for name in online_names:
-        series[name] = per_chunk(out_dir, "online", name)
+    for c in lock["online_candidates"]:
+        seeds = [0] if c["kind"] == "gaussian_nb" else MODEL_SEEDS  # same rule as `online`
+        series[c["name"]] = per_chunk(out_dir, "online", c["name"], seeds)
     for mode in BATCH_MODES:
-        series[mode] = per_chunk(out_dir, "batch", mode)
+        series[mode] = per_chunk(out_dir, "batch", mode, MODEL_SEEDS)
 
     rows = []
     for role, pairs in (("holm_family", lock["holm_family"]), ("descriptive", lock["descriptive"])):

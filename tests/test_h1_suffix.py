@@ -90,3 +90,15 @@ def test_analyze_seed_average_non_inferiority_and_holm(tmp_path):
     assert not bool(fam.loc["hat", "non_inferior"])
     assert (fam["p_holm"] >= fam["p_wilcoxon"]).all()
     assert res[res.role == "descriptive"]["p_holm"].isna().all()
+
+
+def test_analyze_refuses_partial_seeds(tmp_path):
+    args = make_lock(tmp_path)
+    out = Path(args.out_dir)
+    base = np.full(8, 0.25)
+    for mode in ("static", "sliding", "expanding"):
+        write_suffix(out / "batch", mode, base, h1.MODEL_SEEDS)
+    write_suffix(out / "online", "nb", base, [0])
+    write_suffix(out / "online", "hat", base, [0])  # hat needs all 5 locked seeds
+    with pytest.raises(SystemExit, match="missing locked-seed results for hat"):
+        h1.cmd_analyze(Namespace(out_dir=str(out), n_boot=200))
