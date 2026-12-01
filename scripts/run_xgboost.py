@@ -21,6 +21,14 @@ from fraudstream.evaluation import precision_recall_at_k, summarize
 from fraudstream.labels import add_protocol_labels, protocol_delay, protocol_splits, segment
 
 
+# Dev lifecycle after advisor feedback (2026-11-19, information parity):
+# Static is frozen at t20; Expanding/Sliding retrain daily on matured labels.
+DEV_LIFECYCLE = {
+    'static': 'fit_at_t20_frozen',
+    'expanding': 'fit_at_t20_then_daily_retrain_matured',
+    'sliding': 'fit_at_t20_then_daily_retrain_matured_window_t20_minus_D',
+}
+
 TUNED_KEYS = {
     'max_depth', 'learning_rate', 'n_estimators',
     'subsample', 'colsample_bytree', 'scale_pos_weight',
@@ -107,14 +115,17 @@ def main():
                                  alert_rate_source='prefix_0_50',
                                  cost_scope=records.attrs['cost_scope'],
                                  latency_method=records.attrs['latency_method'],
-                                 dev_lifecycle='fit_at_t20_then_score_only_table5', **metrics))
+                                 dev_lifecycle=DEV_LIFECYCLE[mode],
+                                 n_fits=records.attrs['n_fits'], **metrics))
         chunks = precision_recall_at_k(records, cfg.chunk, prefix_rate,
                                        drop_partial=True).reset_index()
         chunks.insert(0, 'mode', mode)
         chunks.insert(1, 'seed', args.seed)
         chunk_rows.append(chunks)
         print(f'  Pr@k={metrics["precision@k"]:.6f} '
-              f'chunks={metrics["n_chunks"]} elapsed_s={records.attrs["elapsed_s"]:.1f}', flush=True)
+              f'chunks={metrics["n_chunks"]} fits={records.attrs["n_fits"]} '
+              f'update_s={records.attrs["update_s"]:.1f} '
+              f'elapsed_s={records.attrs["elapsed_s"]:.1f}', flush=True)
         # Save per-mode training audit, including exact matured cutoffs.
         audit = out.with_name(out.stem + f'_{mode}_training_log.json')
         audit.write_text(json.dumps(records.attrs['training_log'], default=str, indent=2),
@@ -129,6 +140,7 @@ def main():
         'params': params, 'params_json': args.params_json,
         'prefix_fraud_rate': prefix_rate,
         'alert_rate_source': 'prefix_0_50',
+        'dev_lifecycle': {m: DEV_LIFECYCLE[m] for m in modes},
     }
     out.with_name(out.stem + '_config.json').write_text(
         json.dumps(manifest, indent=2), encoding='utf-8')

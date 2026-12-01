@@ -36,9 +36,13 @@ def xgb_records(
     """Score dev or suffix without lookahead; returns prequential-compatible records.
 
     At t20 (dev) or t0 (suffix), fit a fresh model. Static never refits
-    inside the selected segment. Dev is scored only for every mode
-    (Protocol Table 5). Expanding/sliding refit at schedule boundaries
-    only in suffix. Sliding duration is the matured-at-t0 span, t0-D-start.
+    inside the selected segment. Expanding/sliding refit at every
+    nonempty retrain_every boundary in BOTH dev and suffix (information
+    parity with online learners, advisor feedback 2026-11-19), always on
+    OBSERVED_LABEL of rows strictly before cutoff - D. Sliding duration is
+    the matured span at the segment's first fit: t20-D-start on dev,
+    t0-D-start on suffix (on dev, t0-D-start would never drop any row,
+    making Sliding identical to Expanding).
 
     model_factory is injectable for deterministic lightweight tests. It must
     accept **XGBClassifier-like constructor arguments and return an estimator
@@ -67,9 +71,9 @@ def xgb_records(
     if part.empty:
         raise ValueError(f"no {segment_name} rows")
     start = splits.t20 if segment_name == "dev" else splits.t0
-    sliding_span = splits.t0 - delay - splits.start
+    sliding_span = start - delay - splits.start
     if mode == "sliding" and sliding_span <= pd.Timedelta(0):
-        raise ValueError("matured-at-t0 sliding window has nonpositive duration")
+        raise ValueError("matured-at-first-fit sliding window has nonpositive duration")
 
     if model_factory is None:
         from xgboost import XGBClassifier
@@ -96,7 +100,7 @@ def xgb_records(
     for group_id, window in groups:
         boundary = start + int(group_id) * retrain_every
         cutoffs = [start] if last_train is None else []
-        if segment_name == "suffix" and mode != "static" and boundary != start:
+        if mode != "static" and boundary != start:
             cutoffs.append(boundary)
         for cutoff in cutoffs:
             train = matured(df, cutoff, delay)
@@ -115,7 +119,8 @@ def xgb_records(
                 estimator = model_factory(**settings)
                 estimator.fit(train[features], y)
                 constant_score = None
-            update_s += time.perf_counter() - t_fit
+            fit_s = time.perf_counter() - t_fit
+            update_s += fit_s
             last_train = cutoff
             training_log.append({
                 "cutoff": cutoff,
@@ -124,6 +129,7 @@ def xgb_records(
                 "n_train": len(train),
                 "fraud_labels_train": int(y.sum()),
                 "noisy_labels_train": int((train[OBSERVED_COL] != train[LABEL_COL]).sum()),
+                "fit_s": fit_s,
             })
 
         # Vectorized prediction per retraining window. latency_ms is an
@@ -159,6 +165,7 @@ def xgb_records(
         noisy_labels_learned=training_log[-1]["noisy_labels_train"],
         peak_memory_mb=None,
         training_log=training_log,
+        n_fits=len(training_log),
         cost_scope=f"{segment_name}_only",
         latency_method="amortized_batch_prediction",
     )

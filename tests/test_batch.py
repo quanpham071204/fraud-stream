@@ -89,15 +89,68 @@ def test_feature_leakage_guard(fixture_data):
         xgb_records(df, ["TX_FRAUD"], splits, pd.Timedelta(days=1),
                     0, "static", "suffix", model_factory=SpyEstimator)
 
-@pytest.mark.parametrize('mode', ['static', 'expanding', 'sliding'])
-def test_dev_never_retrains_or_learns_dev_labels(fixture_data, mode):
+def test_dev_static_fits_once_at_t20(fixture_data):
     df, splits = fixture_data
     SpyEstimator.fits.clear()
-    rec = run(df[df.TX_DATETIME < splits.t0], splits, mode, 'dev')
+    rec = run(df[df.TX_DATETIME < splits.t0], splits, 'static', 'dev')
+    # Labels before t20 - D are all 0 here: constant score, no estimator fit.
+    assert len(SpyEstimator.fits) == 0
+    assert rec.attrs['n_fits'] == 1
     assert len(rec.attrs['training_log']) == 1
     assert rec.attrs['training_log'][0]['cutoff'] == splits.t20
     assert rec['labels_seen'].tolist() == [3, 3, 3]
     assert rec['fraud_labels_seen'].tolist() == [0, 0, 0]
+
+
+# Advisor feedback 2026-11-19 (information parity): on dev, Expanding and
+# Sliding retrain at every daily boundary, like the online learners that
+# keep learning from arriving labels; Static stays frozen at t20.
+@pytest.mark.parametrize('mode,expected_f', [
+    # Dev = days 4,5,6; D = 1 day -> train strictly before day 3,4,5.
+    ('expanding', [list(range(0, 3)), list(range(0, 4)), list(range(0, 5))]),
+    # Sliding span on dev = t20 - D - start = 3 days.
+    ('sliding', [list(range(0, 3)), list(range(1, 4)), list(range(2, 5))]),
+])
+def test_dev_batch_retrains_daily_on_matured_labels_only(fixture_data, mode, expected_f):
+    df, splits = fixture_data
+    df = df.copy()
+    df.loc[2, 'OBSERVED_LABEL'] = 1  # noisy positive (TX_FRAUD=0) so every window has 2 classes
+    prefix = df[df.TX_DATETIME < splits.t0]
+    SpyEstimator.fits.clear()
+    rec = run(prefix, splits, mode, 'dev')
+    delay = pd.Timedelta(days=1)
+    dev_days = prefix.loc[prefix.TX_DATETIME >= splits.t20, 'TX_DATETIME']
+    # Exactly one fit per nonempty dev day, first one at t20.
+    assert len(SpyEstimator.fits) == dev_days.dt.normalize().nunique() == 3
+    assert rec.attrs['n_fits'] == 3
+    log = rec.attrs['training_log']
+    assert [e['cutoff'] for e in log] == list(dev_days)
+    assert [list(x['f']) for x, _ in SpyEstimator.fits] == expected_f
+    for entry, (X, y) in zip(log, SpyEstimator.fits):
+        times = df.loc[X.index, 'TX_DATETIME']
+        # No unmatured label: every training row is strictly before cutoff - D.
+        assert (times < entry['cutoff'] - delay).all()
+        assert entry['max_train_time_exclusive'] == entry['cutoff'] - delay
+        assert (times >= entry['window_start_inclusive']).all()
+        assert entry['n_train'] == len(X)
+        # Trains on noisy OBSERVED_LABEL, never on the true TX_FRAUD.
+        assert y.tolist() == df.loc[X.index, 'OBSERVED_LABEL'].tolist()
+        assert y.tolist() != df.loc[X.index, 'TX_FRAUD'].tolist()
+        assert 'fit_s' in entry
+        # Never touches suffix rows.
+        assert (times < splits.t0).all()
+    # Each dev transaction is scored by the model fitted at its own day.
+    assert rec['labels_seen'].tolist() == [len(f) for f in expected_f]
+
+
+def test_dev_batch_skips_refit_on_empty_day(fixture_data):
+    df, splits = fixture_data
+    prefix = df[(df.TX_DATETIME < splits.t0) & (df.TX_DATETIME != splits.t20 + pd.Timedelta(days=1))]
+    SpyEstimator.fits.clear()
+    rec = run(prefix, splits, 'expanding', 'dev')
+    assert [e['cutoff'] for e in rec.attrs['training_log']] == [
+        splits.t20, splits.t20 + pd.Timedelta(days=2)]
+    assert [e['n_train'] for e in rec.attrs['training_log']] == [3, 5]  # day 5 removed; rows 0..4 matured
 
 
 def test_static_refit_stays_at_t0_if_first_suffix_window_is_empty(fixture_data):
