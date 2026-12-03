@@ -1,0 +1,20 @@
+{
+  "model": "arf",
+  "experiment": "E3",
+  "model_seed": 0,
+  "label_seed": 0,
+  "leaf_prediction": "mc",
+  "is_night": true,
+  "baseline": false,
+  "precision_at_k": 0.00656248836926264,
+  "recall_at_k": 0.01044702727556897,
+  "max_tied_at_k": 14049,
+  "mean_score_nunique": 128.0,
+  "mean_tied_over_k": 19.793641034296577,
+  "n_chunks": 4,
+  "elapsed_s": 1652.339802100003,
+  "update_s": 1012.0821988938551,
+  "dev_latency_p99_ms": 2.7844039991032368,
+  "n_leaves": null,
+  "height": null
+}

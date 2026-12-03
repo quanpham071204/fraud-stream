@@ -1,0 +1,20 @@
+{
+  "model": "hat",
+  "experiment": "E5",
+  "model_seed": 0,
+  "label_seed": 0,
+  "leaf_prediction": "nba",
+  "is_night": true,
+  "baseline": false,
+  "precision_at_k": 0.0033703482061354325,
+  "recall_at_k": 0.005230278278868569,
+  "max_tied_at_k": 63263,
+  "mean_score_nunique": 49077.0,
+  "mean_tied_over_k": 65.78641692916379,
+  "n_chunks": 4,
+  "elapsed_s": 583.0703288000077,
+  "update_s": 437.83853199538135,
+  "dev_latency_p99_ms": 0.26810000417754054,
+  "n_leaves": 17,
+  "height": 7
+}

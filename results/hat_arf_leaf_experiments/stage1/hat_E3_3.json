@@ -1,0 +1,20 @@
+{
+  "model": "hat",
+  "experiment": "E3",
+  "model_seed": 3,
+  "label_seed": 0,
+  "leaf_prediction": "mc",
+  "is_night": true,
+  "baseline": false,
+  "precision_at_k": 0.06257609199921396,
+  "recall_at_k": 0.08983138169552066,
+  "max_tied_at_k": 11006,
+  "mean_score_nunique": 74.25,
+  "mean_tied_over_k": 9.845623446745407,
+  "n_chunks": 4,
+  "elapsed_s": 346.8284483000025,
+  "update_s": 253.55053829938697,
+  "dev_latency_p99_ms": 0.09789998934138566,
+  "n_leaves": 8,
+  "height": 6
+}

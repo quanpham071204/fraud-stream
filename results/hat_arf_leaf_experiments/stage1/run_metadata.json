@@ -1,0 +1,45 @@
+{
+  "dataset_sha256": "16910f90577b0d981bf8ff289714510bb89bc71bff7d3f220f024e287e4eea6b",
+  "params": {
+    "hat": {
+      "split_criterion": "gini",
+      "leaf_prediction": "mc",
+      "max_share_to_split": 1.0,
+      "grace_period": 100,
+      "delta": 3.1338365727321063e-07,
+      "tau": 0.07551764617225368,
+      "nb_threshold": 0
+    },
+    "arf": {
+      "n_models": 15,
+      "max_features": 2,
+      "lambda_value": 2,
+      "grace_period": 50
+    }
+  },
+  "params_hashes": {
+    "hat": "6315cdc8c75b50aa4e98dcd449611aa462a2025db10034b9cba04713f49945b6",
+    "arf": "3aff5879f3ca6133f06fa6577840b717a44121f0215d56a2fe58e157ce914e97"
+  },
+  "river": "0.26.1",
+  "numpy": "2.5.4",
+  "pandas": "3.1.0",
+  "python": "3.14.0",
+  "source_hashes": {
+    "explore_leaf_prediction.py": "7d7ede7822f1e0be7df191ec98307d45e0afd59026c39418a3c03cf74d75d6a5",
+    "datasets.py": "4951473bbc749c5f9fbd8b8f011f2274a0bb94bfd2c4180863193ff1ff140440",
+    "evaluation.py": "89ce028da2367bb22507fa19ed57dc64303f4cbdffafe5f6be7ecef0a76b4534",
+    "labels.py": "a5b7f5a7a6c5d5750d76c57972a3883891a874b6f4ffc5827a14351d42cbca47"
+  },
+  "label_seed": 0,
+  "alpha": 1.0,
+  "delay_hours": 28,
+  "features": [
+    "TX_AMOUNT",
+    "is_transfer",
+    "hour_of_day"
+  ],
+  "primary_chunk_hours": 24,
+  "cost_scope": "prefix training and scoring; latency dev only",
+  "scope": "post-H1 exploratory dev only"
+}
