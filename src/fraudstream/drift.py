@@ -1,0 +1,177 @@
+"""Per-class drift detection for the Hoeffding Adaptive Tree.
+
+River's HAT feeds every node's drift detector one error stream (1 if the
+node misclassifies the instance) and compares a node with its alternate
+tree on the mean of that stream. Under class imbalance (PaySim: about
+0.1% fraud) that error is almost entirely the genuine-class error, so a
+change in how frauds look barely moves it: the tree reacts late or not at
+all (Amekoe et al. 2024 report HAT at 1.95% AUC-PR).
+
+PerClassHAT keeps the HAT algorithm and changes only the signal:
+
+- each node runs one detector per class (by default ADWIN) on that
+  class's errors, and signals drift when any of them does;
+- the node error used to accept a drift ("error went up, not down"), to
+  weight leaf votes and to swap in an alternate tree is the
+  class-balanced error, the mean of the per-class error rates.
+
+Each error is the probabilistic error 1 - p(true class) at the node, not
+the 0/1 error: under imbalance a leaf's majority is genuine, so the 0/1
+error of a fraud is almost always 1 and cannot change when frauds drift.
+
+The class of an instance is the observed label the tree learns from, so
+unreported frauds count as genuine, as in the protocol.
+
+max_share_to_split: River's default 0.99 never tries to split a leaf that
+is over 99% one class, so at PaySim's fraud rate the tree stays a single
+(naive Bayes) leaf and per-node drift detection never comes into play.
+With 1.0 the tree splits, but on PaySim dev (3 features) the split trees
+ranked frauds at the base rate while the single leaf did far better, so
+compare both settings rather than fixing one.
+
+Status (prototype): on a synthetic stream where only the fraud pattern
+changes, PerClassHAT starts alternate trees after the drift (3-4 per run,
+plain HAT 0-1) but none has replaced the main tree yet, and post-drift
+Pr@k is not consistently better. Next: the alternate-tree swap test.
+"""
+
+from __future__ import annotations
+
+import contextvars
+
+from river import base, drift, tree
+from river import stats as st
+
+# Class of the instance being learned. The tree sets it before passing an
+# instance down, and the node-level detectors and error estimators read it.
+_current_class: contextvars.ContextVar = contextvars.ContextVar("current_class", default=None)
+# Class distribution of the last leaf prediction made while learning. HAT
+# predicts at a node right before updating that node's detector, so the
+# detector can turn the 0/1 error into the probabilistic error 1 - p(y).
+_last_dist: contextvars.ContextVar = contextvars.ContextVar("last_dist", default=None)
+
+
+def _soft_error(hard: float) -> float:
+    """1 - p(true class) from the last prediction, or the 0/1 error when
+    there was none. Under imbalance the 0/1 error of a fraud is almost
+    always 1 (the leaf majority is genuine), so it carries no signal."""
+    y, dist = _current_class.get(), _last_dist.get()
+    if not dist:
+        return hard
+    total = sum(dist.values())
+    return 1.0 - dist.get(y, 0.0) / total if total > 0 else hard
+
+
+class PerClassDetector(base.DriftDetector):
+    """One drift detector per class on that class's error stream.
+
+    `update(error)` routes the error to the detector of the class being
+    learned. drift_detected is True when that detector signals drift.
+    """
+
+    def __init__(self, detector: base.DriftDetector | None = None):
+        self.detector = detector
+        super().__init__()
+        self._by_class: dict = {}
+
+    def _reset(self):
+        super()._reset()
+        self._by_class: dict = {}
+
+    def update(self, x):
+        y = _current_class.get()
+        det = self._by_class.get(y)
+        if det is None:
+            det = self._by_class[y] = (self.detector or drift.ADWIN()).clone()
+        det.update(_soft_error(x))
+        self._drift_detected = det.drift_detected
+
+    @property
+    def n_classes(self) -> int:
+        return len(self._by_class)
+
+
+class BalancedError:
+    """Drop-in for the stats.Mean HAT keeps per node: the error rate is the
+    mean of the per-class error rates; n counts all instances."""
+
+    def __init__(self):
+        self._by_class: dict = {}
+
+    def update(self, x, w=1.0):
+        y = _current_class.get()
+        m = self._by_class.get(y)
+        if m is None:
+            m = self._by_class[y] = st.Mean()
+        m.update(_soft_error(x), w)
+
+    def get(self) -> float:
+        if not self._by_class:
+            return 0.0
+        return sum(m.get() for m in self._by_class.values()) / len(self._by_class)
+
+    @property
+    def n(self) -> float:
+        return sum(m.n for m in self._by_class.values())
+
+    def clone(self) -> BalancedError:
+        return BalancedError()
+
+
+_balanced_types: dict = {}
+
+
+def _with_balanced_error(cls):
+    """Subclass of a River HAT node type whose error estimator is balanced."""
+    if cls not in _balanced_types:
+        def __init__(self, *args, **kwargs):
+            cls.__init__(self, *args, **kwargs)
+            self._mean_error = BalancedError()
+
+        _balanced_types[cls] = type(f"Balanced{cls.__name__}", (cls,), {"__init__": __init__})
+    return _balanced_types[cls]
+
+
+class _RecordingLeaf(tree.nodes.hatc_nodes.AdaLeafClassifier):
+    """HAT leaf that records its prediction while the tree is learning."""
+
+    def prediction(self, x, *, tree=None):
+        dist = super().prediction(x, tree=tree)
+        if _current_class.get() is not None:
+            _last_dist.set(dist)
+        return dist
+
+
+class PerClassHAT(tree.HoeffdingAdaptiveTreeClassifier):
+    """Hoeffding Adaptive Tree with per-class drift detection.
+
+    Takes the same parameters as river.tree.HoeffdingAdaptiveTreeClassifier.
+    `drift_detector` is the detector run for each class (default ADWIN).
+    """
+
+    def __init__(self, *args, drift_detector: base.DriftDetector | None = None, **kwargs):
+        super().__init__(*args, drift_detector=PerClassDetector(drift_detector), **kwargs)
+        # Keep the user's detector as the parameter so clone() and repr work.
+        self.drift_detector_per_class = drift_detector
+
+    def _get_params(self):
+        params = super()._get_params()
+        params["drift_detector"] = self.drift_detector_per_class
+        return params
+
+    def learn_one(self, x, y, *, w=1.0):
+        token = _current_class.set(y)
+        try:
+            super().learn_one(x, y, w=w)
+        finally:
+            _current_class.reset(token)
+            _last_dist.set(None)
+
+    def _new_leaf(self, initial_stats=None, parent=None):
+        leaf = super()._new_leaf(initial_stats, parent)
+        leaf.__class__ = _RecordingLeaf
+        leaf._mean_error = BalancedError()
+        return leaf
+
+    def _branch_selector(self, numerical_feature=True, multiway_split=False):
+        return _with_balanced_error(super()._branch_selector(numerical_feature, multiway_split))
