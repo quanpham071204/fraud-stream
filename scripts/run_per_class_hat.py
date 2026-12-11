@@ -105,7 +105,7 @@ def init_worker(data):
     _DATA = data
 
 
-def evaluate(model, params, share, seed):
+def evaluate(model, params, share, seed, scores_path=None):
     prefix, splits, rate, chunk = _DATA
     assert_prefix(prefix, splits)
     reset_drift_counts()
@@ -120,6 +120,9 @@ def evaluate(model, params, share, seed):
     dev = segment(records, splits, 'dev')
     if not np.isfinite(dev.score).all():
         raise RuntimeError('Nonfinite scores')
+    if scores_path is not None:
+        # Dev scores per transaction, for re-scoring subsets (e.g. excluding hours).
+        dev[[TIME_COL, 'TX_FRAUD', 'score']].to_csv(scores_path, index=False, compression='gzip')
     frames = []
     for duration in (chunk, pd.Timedelta(hours=6)):
         metrics = precision_recall_at_k(dev, duration, rate, alpha=1., drop_partial=True)
@@ -169,6 +172,7 @@ def main():
     p.add_argument('--seeds', nargs='+', type=int, default=list(range(5)))
     p.add_argument('--delay-hours', type=float, default=28.0)
     p.add_argument('--workers', type=int, default=1)
+    p.add_argument('--save-scores', action='store_true', help='also write dev scores per transaction (csv.gz)')
     a = p.parse_args()
     if a.workers < 1:
         p.error('workers must be positive')
@@ -199,12 +203,17 @@ def main():
         stem = f'{job[0]}_share{job[1]:g}_{job[2]}'
         return out / f'{stem}.json', out / f'{stem}_chunks.csv', out / f'{stem}_snapshots.csv'
 
+    def scores_for(job):
+        return paths_for(job)[0].with_name(paths_for(job)[0].stem + '_dev_scores.csv.gz')
+
     pending = [j for j in jobs if not all(x.exists() for x in paths_for(j))]
     if pending:
         data = prepare(a.data, a.delay_hours)
         start = time.perf_counter()
         with ProcessPoolExecutor(max_workers=a.workers, initializer=_init, initargs=(data, a.delay_hours)) as pool:
-            futures = {pool.submit(evaluate, m, params, s, seed): (m, s, seed) for m, s, seed in pending}
+            futures = {pool.submit(evaluate, m, params, s, seed,
+                                   scores_for((m, s, seed)) if a.save_scores else None): (m, s, seed)
+                       for m, s, seed in pending}
             for f in as_completed(futures):
                 job = futures[f]
                 row, chunks, snaps = f.result()
