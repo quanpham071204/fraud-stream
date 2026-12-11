@@ -38,6 +38,7 @@ Pr@k is not consistently better. Next: the alternate-tree swap test.
 from __future__ import annotations
 
 import contextvars
+import inspect
 from collections import Counter
 
 from river import base, drift, tree
@@ -105,6 +106,25 @@ class PerClassDetector(base.DriftDetector):
         return len(self._by_class)
 
 
+def _hat_params(model, detector) -> dict:
+    """Constructor parameters of a HAT subclass whose __init__ takes
+    *args/**kwargs: River's _get_params reads the subclass signature and
+    would drop them, so clone() would return a default HAT. Read them from
+    HoeffdingAdaptiveTreeClassifier's signature instead."""
+    params = {}
+    sig = inspect.signature(tree.HoeffdingAdaptiveTreeClassifier.__init__)
+    for name in list(sig.parameters)[1:]:
+        if name == "drift_detector":
+            # The tree's own detector is the wrapper, so River's clone would
+            # rebuild the wrapper from the inner detector's parameters. Pass
+            # the user's detector itself: the wrappers only clone it.
+            params[name] = detector
+            continue
+        attr = getattr(model, name)
+        params[name] = (attr.__class__, attr._get_params()) if isinstance(attr, base.Base) else attr
+    return params
+
+
 class CountingDetector(base.DriftDetector):
     """One detector, unchanged, whose drift signals are counted in
     DRIFT_COUNTS by the class of the instance being learned. Used to log
@@ -136,9 +156,7 @@ class LoggedHAT(tree.HoeffdingAdaptiveTreeClassifier):
         self.drift_detector_inner = drift_detector
 
     def _get_params(self):
-        params = super()._get_params()
-        params["drift_detector"] = self.drift_detector_inner
-        return params
+        return _hat_params(self, self.drift_detector_inner)
 
     def learn_one(self, x, y, *, w=1.0):
         token = _current_class.set(y)
@@ -212,9 +230,7 @@ class PerClassHAT(tree.HoeffdingAdaptiveTreeClassifier):
         self.drift_detector_per_class = drift_detector
 
     def _get_params(self):
-        params = super()._get_params()
-        params["drift_detector"] = self.drift_detector_per_class
-        return params
+        return _hat_params(self, self.drift_detector_per_class)
 
     def learn_one(self, x, y, *, w=1.0):
         token = _current_class.set(y)

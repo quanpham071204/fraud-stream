@@ -101,3 +101,16 @@ def test_per_class_detector_counts_by_class():
     hits = feed(PerClassDetector(drift.ADWIN()), y, err)
     assert sum(DRIFT_COUNTS.values()) == len(hits) > 0
     assert DRIFT_COUNTS[1] > 0
+
+
+def test_clone_keeps_parameters():
+    from fraudstream.drift import LoggedHAT
+    params = dict(seed=7, grace_period=123, delta=1e-4, tau=0.07, max_share_to_split=1.0,
+                  split_criterion="gini", leaf_prediction="mc", drift_detector=drift.ADWIN(delta=0.01))
+    for cls in (LoggedHAT, PerClassHAT):
+        c = cls(**params).clone()
+        assert type(c) is cls
+        for k in ("seed", "grace_period", "delta", "tau", "max_share_to_split", "split_criterion", "leaf_prediction"):
+            assert getattr(c, k) == params[k], (cls.__name__, k)
+        inner = c.drift_detector_inner if cls is LoggedHAT else c.drift_detector_per_class
+        assert isinstance(inner, drift.ADWIN) and inner.delta == 0.01
