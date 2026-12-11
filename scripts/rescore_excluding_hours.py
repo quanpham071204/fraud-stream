@@ -52,10 +52,14 @@ def main():
     out = a.run_dir / f'rescored_excl_{"-".join(map(str, a.exclude_hours))}.csv'
     s.to_csv(out, index=False)
     pd.set_option('display.width', 200)
+    s['max_share_to_split'] = s.max_share_to_split.fillna(-1)
     print(s.groupby(['model', 'max_share_to_split'])[['precision_full', 'precision_excl', 'recall_excl', 'tied_excl']]
           .mean().round(4).to_string())
     print('subset: n', s.n_excl.iloc[0], 'fraud', s.fraud_excl.iloc[0], 'rate', round(s.fraud_rate_excl.iloc[0], 5),
           'mean k', round(s.k_excl.iloc[0], 1))
+    if not {'hat', 'pchat'} <= set(s.model):
+        print('wrote', out)
+        return
     piv = s.pivot_table(index='model_seed', columns=['model', 'max_share_to_split'], values='precision_excl')
     for share in sorted(s.max_share_to_split.unique()):
         d = piv[('pchat', share)] - piv[('hat', share)]

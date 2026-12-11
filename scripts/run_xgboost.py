@@ -71,6 +71,8 @@ def main():
     parser.add_argument('--n-estimators', type=int, default=100)
     parser.add_argument('--max-depth', type=int, default=4)
     parser.add_argument('--learning-rate', type=float, default=0.1)
+    parser.add_argument('--save-scores', action='store_true',
+                        help='also write dev scores per transaction and a run json per mode')
     parser.add_argument('--params-json', help='Optuna static_best_params.json; loads all six tuned hyperparameters')
     args = parser.parse_args()
 
@@ -126,6 +128,13 @@ def main():
               f'chunks={metrics["n_chunks"]} fits={records.attrs["n_fits"]} '
               f'update_s={records.attrs["update_s"]:.1f} '
               f'elapsed_s={records.attrs["elapsed_s"]:.1f}', flush=True)
+        if args.save_scores:
+            stem = out.with_name(out.stem + f'_{mode}')
+            records[['TX_DATETIME', 'TX_FRAUD', 'score']].to_csv(
+                stem.with_name(stem.name + '_dev_scores.csv.gz'), index=False, compression='gzip')
+            stem.with_suffix('.json').write_text(json.dumps(dict(
+                model=f'xgb_{mode}', max_share_to_split=None, model_seed=args.seed,
+                precision_at_k=float(chunks.precision.mean()))), encoding='utf-8')
         # Save per-mode training audit, including exact matured cutoffs.
         audit = out.with_name(out.stem + f'_{mode}_training_log.json')
         audit.write_text(json.dumps(records.attrs['training_log'], default=str, indent=2),
