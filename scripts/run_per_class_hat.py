@@ -15,11 +15,11 @@ Pre-registered design (fixed before any run):
 - prequential on the prefix (tuning + dev), metrics on the 4 daily dev
   chunks (tie-aware Pr@k, alpha 1), suffix rows never reach a model;
 - logs: drift signals by class, alternate trees started / pruned /
-  swapped, leaves, nodes and height (hourly snapshots and final), ties at
+  swapped, untested replacements, leaves, nodes and height, ties at
   k, distinct scores, wall time, update time, scoring latency.
 
-Reproducibility check: `hat` with share 1.0 and D = 28 h must reproduce the
-E3 run of scripts/explore_leaf_prediction.py exactly (mean 0.060719).
+Dev event counts cover the four scored days. Full-run counts include
+the warm-up and the partial final day.
 """
 from __future__ import annotations
 
@@ -44,6 +44,8 @@ from fraudstream.labels import TIME_COL, add_protocol_labels, protocol_splits, s
 
 MODELS = {'hat': LoggedHAT, 'pchat': PerClassHAT}
 RUN_FEATURES = FEATURES + ['is_night']
+COUNTERS = ('alt_started', 'alt_pruned', 'alt_swapped', 'alt_untested',
+            'drift_genuine', 'drift_fraud')
 _DATA = None
 
 
@@ -74,8 +76,18 @@ class Probe:
         self.snapshots.append(dict(
             time=t, n_learned=self.n_learned, n_leaves=m.n_leaves, n_nodes=m.n_nodes,
             height=m.height, alt_started=m.n_alternate_trees, alt_pruned=m.n_pruned_alternate_trees,
-            alt_swapped=m.n_switch_alternate_trees, drift_genuine=DRIFT_COUNTS.get(0, 0),
-            drift_fraud=DRIFT_COUNTS.get(1, 0)))
+            alt_swapped=m.n_switch_alternate_trees, alt_untested=m.n_untested_replacements,
+            drift_genuine=DRIFT_COUNTS.get(0, 0), drift_fraud=DRIFT_COUNTS.get(1, 0)))
+
+
+def event_counts(snaps, t20):
+    # The snapshot at t already includes the updates due at t.
+    before = snaps.loc[snaps.time < t20].iloc[-1]
+    end = snaps.loc[snaps.time < t20 + pd.Timedelta(hours=96)].iloc[-1]
+    last = snaps.iloc[-1]
+    totals = {name: int(last[name]) for name in COUNTERS}
+    totals.update({f'dev_{name}': int(end[name] - before[name]) for name in COUNTERS})
+    return totals
 
 
 def read_params(path):
@@ -136,7 +148,6 @@ def evaluate(model, params, share, seed, scores_path=None):
     if len(daily) != 4:
         raise RuntimeError('Expected four daily dev chunks')
     snaps = pd.DataFrame(probe.snapshots)
-    at_t20 = snaps[snaps.time <= splits.t20].iloc[-1]
     last = snaps.iloc[-1]
     row = dict(model=model, max_share_to_split=share, model_seed=seed, label_seed=0,
                delay_hours=_DELAY, precision_at_k=float(daily.precision.mean()),
@@ -147,13 +158,7 @@ def evaluate(model, params, share, seed, scores_path=None):
                dev_latency_mean_ms=float(dev.latency_ms.mean()),
                dev_latency_p99_ms=float(dev.latency_ms.quantile(.99)),
                n_leaves=int(last.n_leaves), n_nodes=int(last.n_nodes), height=int(last.height),
-               alt_started=int(last.alt_started), alt_pruned=int(last.alt_pruned), alt_swapped=int(last.alt_swapped),
-               drift_genuine=int(last.drift_genuine), drift_fraud=int(last.drift_fraud),
-               dev_alt_started=int(last.alt_started - at_t20.alt_started),
-               dev_alt_pruned=int(last.alt_pruned - at_t20.alt_pruned),
-               dev_alt_swapped=int(last.alt_swapped - at_t20.alt_swapped),
-               dev_drift_genuine=int(last.drift_genuine - at_t20.drift_genuine),
-               dev_drift_fraud=int(last.drift_fraud - at_t20.drift_fraud))
+               **event_counts(snaps, splits.t20))
     tag = dict(model=model, max_share_to_split=share, model_seed=seed)
     return row, pd.concat(frames, ignore_index=True).assign(**tag), snaps.assign(**tag)
 
@@ -161,12 +166,23 @@ def evaluate(model, params, share, seed, scores_path=None):
 _DELAY = 28
 
 
+def job_paths(out, job):
+    stem = f'{job[0]}_share{job[1]:g}_{job[2]}'
+    return (out / f'{stem}.json', out / f'{stem}_chunks.csv',
+            out / f'{stem}_snapshots.csv', out / f'{stem}_dev_scores.csv.gz')
+
+
+def pending_jobs(out, jobs, save_scores):
+    required = 4 if save_scores else 3
+    return [job for job in jobs if not all(p.is_file() for p in job_paths(out, job)[:required])]
+
+
 def main():
     global _DELAY
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('--data', required=True, type=Path)
     p.add_argument('--hat-params', type=Path, default=Path('results/h1/_hat_gini_selected.json'))
-    p.add_argument('--output', type=Path, default=Path('results/per_class_hat/d28'))
+    p.add_argument('--output', type=Path, default=Path('results/per_class_hat_v2/d28'))
     p.add_argument('--models', nargs='+', choices=list(MODELS), default=list(MODELS))
     p.add_argument('--shares', nargs='+', type=float, default=[0.99, 1.0])
     p.add_argument('--seeds', nargs='+', type=int, default=list(range(5)))
@@ -189,6 +205,7 @@ def main():
                                [__file__, datasets.__file__, drift_mod.__file__, evaluation.__file__, labels.__file__]},
                 label_seed=0, alpha=1., delay_hours=a.delay_hours, features=RUN_FEATURES, primary_chunk_hours=24,
                 drift_counts='signals by class of the triggering instance, summed over all nodes incl. alternates',
+                dev_counter_window='[t20, t20 + 96 hours)',
                 cost_scope='prefix training and scoring; latency dev only; includes hourly snapshot overhead',
                 scope='post-H1 exploratory dev only')
     out = a.output
@@ -199,30 +216,23 @@ def main():
     atomic_json(lock, meta)
     jobs = sorted((m, s, seed) for m in a.models for s in a.shares for seed in a.seeds)
 
-    def paths_for(job):
-        stem = f'{job[0]}_share{job[1]:g}_{job[2]}'
-        return out / f'{stem}.json', out / f'{stem}_chunks.csv', out / f'{stem}_snapshots.csv'
-
-    def scores_for(job):
-        return paths_for(job)[0].with_name(paths_for(job)[0].stem + '_dev_scores.csv.gz')
-
-    pending = [j for j in jobs if not all(x.exists() for x in paths_for(j))]
+    pending = pending_jobs(out, jobs, a.save_scores)
     if pending:
         data = prepare(a.data, a.delay_hours)
         start = time.perf_counter()
         with ProcessPoolExecutor(max_workers=a.workers, initializer=_init, initargs=(data, a.delay_hours)) as pool:
             futures = {pool.submit(evaluate, m, params, s, seed,
-                                   scores_for((m, s, seed)) if a.save_scores else None): (m, s, seed)
+                                   job_paths(out, (m, s, seed))[3] if a.save_scores else None): (m, s, seed)
                        for m, s, seed in pending}
             for f in as_completed(futures):
                 job = futures[f]
                 row, chunks, snaps = f.result()
-                j, c, sn = paths_for(job)
+                j, c, sn, _ = job_paths(out, job)
                 atomic_csv(c, chunks)
                 atomic_csv(sn, snaps)
                 atomic_json(j, row)
                 print(job, round(row['precision_at_k'], 6), f'{time.perf_counter() - start:.0f}s', flush=True)
-    rows = [json.loads(paths_for(j)[0].read_text(encoding='utf-8')) for j in jobs]
+    rows = [json.loads(job_paths(out, j)[0].read_text(encoding='utf-8')) for j in jobs]
     scores = pd.DataFrame(rows)
     atomic_csv(out / 'seed_scores.csv', scores)
     summary = scores.groupby(['model', 'max_share_to_split']).agg(
@@ -231,6 +241,8 @@ def main():
         mean_tied_at_k=('mean_tied_at_k', 'mean'), mean_score_nunique=('mean_score_nunique', 'mean'),
         mean_leaves=('n_leaves', 'mean'), mean_alt_started=('alt_started', 'mean'),
         mean_alt_pruned=('alt_pruned', 'mean'), mean_alt_swapped=('alt_swapped', 'mean'),
+        mean_alt_untested=('alt_untested', 'mean'),
+        mean_dev_alt_untested=('dev_alt_untested', 'mean'),
         mean_drift_genuine=('drift_genuine', 'mean'), mean_drift_fraud=('drift_fraud', 'mean'),
         mean_elapsed_s=('elapsed_s', 'mean'), mean_update_s=('update_s', 'mean'),
         mean_latency_p99_ms=('dev_latency_p99_ms', 'mean')).reset_index()

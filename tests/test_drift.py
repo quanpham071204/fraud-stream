@@ -1,8 +1,67 @@
 import numpy as np
+import pytest
 from river import drift, tree
 
 from fraudstream import drift as pcd
 from fraudstream.drift import PerClassDetector, PerClassHAT
+
+
+@pytest.mark.parametrize("label, expected_error", [(0, 1 - 3 / 4), (1, 1 - 1 / 4)])
+def test_soft_error_reaches_detector_and_balanced_error(label, expected_error):
+    m = PerClassHAT(seed=0, leaf_prediction="mc", bootstrap_sampling=False)
+    leaf = m._root = m._new_leaf(initial_stats={0: 3.0, 1: 1.0})
+    m.learn_one({"a": 0.0}, label)
+
+    # One observation per fresh detector. Both values must use the pre-update
+    # distribution, even when the majority prediction is correct.
+    assert leaf.drift_detector._by_class[label].width == 1
+    assert leaf.drift_detector._by_class[label].estimation == pytest.approx(expected_error)
+    assert leaf._mean_error.n == 1
+    assert leaf._mean_error.get() == pytest.approx(expected_error)
+    assert pcd._last_dist.get() is None
+
+
+@pytest.mark.parametrize("cls", [pcd.LoggedHAT, PerClassHAT])
+@pytest.mark.parametrize("nested", [False, True], ids=["root", "child"])
+def test_alternate_leaf_split_counts_only_untested_replacement(cls, nested):
+    m = cls(seed=0, max_share_to_split=1.0, split_criterion="gini",
+            leaf_prediction="mc", grace_period=100)
+    for i in range(1000):
+        m.learn_one({"a": float(i % 2)}, i % 2)
+        if m.height > 1:
+            break
+    assert m.height > 1
+    assert m.n_untested_replacements == 0  # ordinary leaf split
+
+    # Install an alternate exactly as River does, without waiting for ADWIN.
+    main = m._root
+    if nested:
+        # Both input values follow the left branch of this extra parent.
+        m._root = m._branch_selector()(
+            {}, "a", 2.0, 0, main, m._new_leaf(), drift_detector=m.drift_detector.clone()
+        )
+    alternate = m._new_leaf(parent=main)
+    alternate.depth = main.depth
+    main._alternate_tree = alternate
+    # A failed attempt also targets the main branch but replaces nothing.
+    m._attempt_to_split(alternate, m._root if nested else None, 0 if nested else None,
+                        drift_detector=m.drift_detector.clone())
+    assert m.n_untested_replacements == 0
+
+    for i in range(1000):
+        switches = m.n_switch_alternate_trees
+        m.learn_one({"a": float(i % 2)}, i % 2)
+        target = m._root.children[0] if nested else m._root
+        if target is not main:
+            assert target is not alternate and target.stats == alternate.stats
+            assert m.n_switch_alternate_trees == switches
+            assert m.n_untested_replacements == 1
+            fresh = m.clone()
+            assert type(fresh) is cls and fresh.n_untested_replacements == 0
+            assert m.n_untested_replacements == 1
+            return
+        assert m.n_untested_replacements == 0
+    pytest.fail("The alternate leaf did not split into the main branch's slot")
 
 
 def feed(detector, ys, errors):

@@ -146,7 +146,25 @@ class CountingDetector(base.DriftDetector):
             DRIFT_COUNTS[_current_class.get()] += 1
 
 
-class LoggedHAT(tree.HoeffdingAdaptiveTreeClassifier):
+class _ReplacementCounter:
+    """Observe River's split destination without changing how it is assigned."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.n_untested_replacements = 0
+
+    def _attempt_to_split(self, leaf, parent, parent_branch, **kwargs):
+        # An alternate can split into the main branch's slot. A normal
+        # split replaces the splitting leaf itself and must not count.
+        before = self._root if parent is None else parent.children[parent_branch]
+        result = super()._attempt_to_split(leaf, parent, parent_branch, **kwargs)
+        after = self._root if parent is None else parent.children[parent_branch]
+        if before is not leaf and after is not before:
+            self.n_untested_replacements += 1
+        return result
+
+
+class LoggedHAT(_ReplacementCounter, tree.HoeffdingAdaptiveTreeClassifier):
     """River's HAT with its drift signals counted by class. Learning and
     predictions are identical to river.tree.HoeffdingAdaptiveTreeClassifier
     (tested); only the instance's class is made visible to the detector."""
@@ -217,7 +235,7 @@ class _RecordingLeaf(tree.nodes.hatc_nodes.AdaLeafClassifier):
         return dist
 
 
-class PerClassHAT(tree.HoeffdingAdaptiveTreeClassifier):
+class PerClassHAT(_ReplacementCounter, tree.HoeffdingAdaptiveTreeClassifier):
     """Hoeffding Adaptive Tree with per-class drift detection.
 
     Takes the same parameters as river.tree.HoeffdingAdaptiveTreeClassifier.

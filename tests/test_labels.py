@@ -22,6 +22,37 @@ def test_genuine_labels_arrive_after_d(stream):
     assert (g.OBSERVED_LABEL == 0).all()
 
 
+@pytest.mark.parametrize(
+    "delay",
+    [pd.Timedelta(hours=h) for h in (1, 14, 28, 56)]
+    + [pd.Timedelta(hours=7, minutes=13, nanoseconds=17)],
+    ids=["1h", "14h", "28h", "56h", "fractional"],
+)
+def test_exact_deadlines_and_legacy_observed_labels(delay):
+    y = np.tile([0, 1], 512)
+    times = pd.date_range("2020-01-01", periods=len(y), freq="h", unit="ns")
+    df = pd.DataFrame({"TX_DATETIME": times, "TX_FRAUD": y})
+
+    # Replay the old RNG sequence independently, including draws for genuine rows.
+    rng = np.random.default_rng(42)
+    days = delay / pd.Timedelta(days=1)
+    draws = rng.lognormal(mean=np.log(0.3 * days), sigma=1.41, size=len(y))
+    reported = (y == 1) & (rng.random(len(y)) >= 0.05)
+    out = add_protocol_labels(df, delay, seed=42)
+    np.testing.assert_array_equal(out.OBSERVED_LABEL, reported.astype(int))
+
+    elapsed = out.LABEL_AVAILABLE_AT - out.TX_DATETIME
+    assert ((y == 1) & ~reported).any()
+    assert (elapsed[~reported] == delay).all()  # genuine and unreported
+    assert (elapsed[reported] <= delay).all()
+    capped = reported & (draws >= days)
+    assert capped.any() and (elapsed[capped] == delay).all()
+    early = reported & (draws < days)
+    assert early.any()
+    expected = pd.to_timedelta(draws[early], unit="D")
+    np.testing.assert_array_equal(elapsed[early].to_numpy(), expected.to_numpy())
+
+
 def test_fraud_delay_matches_protocol(stream):
     reported = stream[(stream.TX_FRAUD == 1) & (stream.OBSERVED_LABEL == 1)]
     delay = reported.LABEL_AVAILABLE_AT - reported.TX_DATETIME

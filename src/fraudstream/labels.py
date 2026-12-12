@@ -54,8 +54,13 @@ def add_protocol_labels(df: pd.DataFrame, delay: pd.Timedelta,
     unreported = (y == 1) & (rng.random(n) < unreported_rate)
     reported = (y == 1) & ~unreported
 
-    delay_days = np.where(reported, fraud_delay, d_days)
-    df[AVAILABLE_COL] = df[TIME_COL] + pd.to_timedelta(delay_days, unit="D")
+    # A float day round trip can move an exact hourly deadline past the
+    # next prediction (e.g. 28 h + 2 ns). Keep all capped draws at D too.
+    offsets_ns = np.full(n, delay.value, dtype=np.int64)
+    early = reported & (fraud_delay < d_days)
+    early_ns = pd.to_timedelta(fraud_delay[early], unit="D").as_unit("ns").asi8
+    offsets_ns[early] = np.minimum(early_ns, delay.value)
+    df[AVAILABLE_COL] = df[TIME_COL] + pd.to_timedelta(offsets_ns, unit="ns")
     df[OBSERVED_COL] = reported.astype(int)
     return df
 
